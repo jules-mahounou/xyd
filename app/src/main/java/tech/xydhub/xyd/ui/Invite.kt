@@ -70,8 +70,7 @@ fun InviteCard() {
     ) {
         Text("Invite tes amis, regarde plus", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Xyd.Text)
         Text(
-            "Chaque ami inscrit avec ton code et actif peut te rapporter +${fmtMin(per)} de vidéo par jour " +
-                "(jusqu'à +${fmtMin(max)}), sur les vidéos à téléchargement gratuit. Les bonus sont vérifiés et validés par l'équipe xyd.",
+            "Chaque ami inscrit avec ton code peut te rapporter plus d'accès illimité.",
             color = Xyd.Muted, fontSize = 12.sp, lineHeight = 16.sp,
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
