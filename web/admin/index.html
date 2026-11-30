@@ -2376,7 +2376,8 @@ function serversCard() {
       h("div", { class: "card" },
         h("p", { class: "muted", style: { fontSize: "13px", marginTop: "0" } },
           "Chaque déploiement (site, admin, APK, fichiers de version) est envoyé sur tous les serveurs actifs. Le serveur des secrets GitHub (xydhub.tech) reste toujours servi tant qu'il n'est pas ajouté ici. " +
-          "Dans l'app, les domaines sont essayés dans l'ordre : chaque principal puis ses secours ; l'app installe la version la plus récente trouvée, depuis le premier domaine qui répond."),
+          "Dans l'app, les domaines sont essayés dans l'ordre : chaque principal puis ses secours ; l'app installe la version la plus récente trouvée, depuis le premier domaine qui répond. " +
+          "Nouveau serveur : lance le workflow GitHub « Synchroniser les serveurs » pour lui envoyer tout de suite le site, l'admin et les APK."),
         list.length ? h("div", {}, ...list.map((x) => h("div", { style: { display: "flex", gap: "12px", alignItems: "center", padding: "12px 0", borderBottom: "1px solid #1e1e1e", flexWrap: "wrap" } },
           h("div", { style: { flex: "1", minWidth: "220px" } },
             h("div", { style: { fontWeight: "600" } }, x.name, " ",
@@ -2386,8 +2387,9 @@ function serversCard() {
             h("div", { style: { fontSize: "12px", marginTop: "3px", color: (x.last_status || "").startsWith("ok") ? "#6fd08c" : "#ff8a8a" } },
               x.last_deploy_at ? `Dernier déploiement : ${new Date(x.last_deploy_at).toLocaleString("fr-FR")} · ${x.last_status}` : "Jamais déployé")),
           h("button", { class: "ghost sm", onclick: async () => {
-            try { const r = await fetch(x.public_url + "/xyd.json?t=" + Date.now(), { cache: "no-store" }); toast(r.ok ? `${x.name} répond (xyd.json : HTTP ${r.status})` : `${x.name} : HTTP ${r.status}`); }
-            catch { toast(`${x.name} injoignable depuis ce navigateur (ou CORS)`); }
+            // Autre domaine : le navigateur masque la réponse (CORS). On vérifie seulement que le domaine répond.
+            try { await fetch(x.public_url + "/?t=" + Date.now(), { mode: "no-cors", cache: "no-store" }); toast(`${x.name} répond (domaine joignable). Les fichiers arrivent au prochain déploiement ou avec « Synchroniser les serveurs ».`); }
+            catch { toast(`${x.name} injoignable : vérifie le domaine et son certificat HTTPS.`); }
           } }, "Tester"),
           h("button", { class: "ghost sm", onclick: () => { editing = x; draw(); } }, "Modifier"),
           h("button", { class: "ghost sm danger", onclick: async () => {

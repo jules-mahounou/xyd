@@ -1,0 +1,49 @@
+name: Synchroniser les serveurs
+
+# Remet TOUT à jour sur chaque serveur actif (page « Serveurs » de l'admin) : site, admin, APK prod et bêta
+# avec leurs fichiers de version. À lancer après l'ajout d'un nouveau serveur (Actions → Run workflow).
+on:
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_URL: ${{ vars.SUPABASE_URL || secrets.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      FTP_HOST: ${{ secrets.FTP_HOST }}
+      FTP_USER: ${{ secrets.FTP_USER }}
+      FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+      FTP_DIR: ${{ vars.FTP_DIR }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Préparer les fichiers
+        run: |
+          set -e
+          sed -i "s#__SUPABASE_URL__#${SUPABASE_URL%/}#; s#__SUPABASE_ANON_KEY__#${SUPABASE_ANON_KEY}#" web/admin/index.html
+          AUTH=(); [[ "$SUPABASE_SERVICE_ROLE_KEY" == eyJ* ]] && AUTH=(-H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY")
+          mkdir -p out
+          # APK prod : celui de la dernière version publiée (Release GitHub), et son fichier de version.
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern xyd.apk --dir out || echo "::warning::APK prod introuvable"
+          curl -sS "$SUPABASE_URL/rest/v1/app_versions?select=*&order=version_code.desc&limit=1" -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" "${AUTH[@]}" \
+            | jq '.[0] | {version_code, version_name, min_version_code, apk_url:("{{BASE}}/xyd.apk?v=" + (.version_code|tostring)),
+                         changelog, size_bytes, image_url, media_type, video_url}' > out/xyd.json
+          cat out/xyd.json
+          # Bêta : copie de celle du serveur principal (xydhub.tech).
+          if curl -sSf https://xydhub.tech/xyd-beta.json -o out/beta.json && curl -sSf https://xydhub.tech/xyd-beta.apk -o out/xyd-beta.apk; then
+            jq '.apk_url = ("{{BASE}}/xyd-beta.apk?v=" + (.version_code|tostring))' out/beta.json > out/xyd-beta.json
+          fi
+          ls -la out
+
+      - name: Envoyer sur tous les serveurs
+        run: |
+          PAIRS=()
+          for f in index.html .htaccess logo.svg robots.txt sitemap.xml site.webmanifest og-image.png apercu.jpg xyd-v2.mp4 xyd-v2.jpg apple-touch-icon.png icon-192.png icon-512.png admin/index.html; do
+            PAIRS+=("web/$f:$f")
+          done
+          # APK avant les fichiers de version.
+          PAIRS+=("out/xyd.apk:xyd.apk" "out/xyd-beta.apk:xyd-beta.apk" "out/xyd.json:xyd.json" "out/xyd-beta.json:xyd-beta.json")
+          python3 .github/scripts/ftp_deploy.py --check xyd.json "${PAIRS[@]}"
