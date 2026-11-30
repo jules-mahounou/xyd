@@ -2280,8 +2280,11 @@ function referralsCard() {
       const per = h("input", { type: "number", min: "0", value: settings.minutes_per_friend ?? 30, style: { width: "90px" } });
       const max = h("input", { type: "number", min: "0", value: settings.max_minutes ?? 120, style: { width: "90px" } });
       const age = h("input", { type: "number", min: "0", value: settings.min_account_hours ?? 24, style: { width: "90px" } });
+      const link = h("input", { value: settings.invite_url || "", placeholder: "automatique : 1er serveur actif", style: { width: "260px" } });
       const save = h("button", { class: "ghost", onclick: async () => {
-        const value = { ...settings, minutes_per_friend: +per.value, max_minutes: +max.value, min_account_hours: +age.value };
+        const url = link.value.trim().replace(/\/+$/, "");
+        if (url && !/^https?:\/\/[^/]+/.test(url)) return toast("Lien invalide (ex. https://mon-domaine.com)");
+        const value = { ...settings, minutes_per_friend: +per.value, max_minutes: +max.value, min_account_hours: +age.value, invite_url: url };
         const { error } = await sb.from("app_settings").upsert({ key: "referral", value });
         if (error) return fail(error); toast("Réglages enregistrés"); reload();
       } }, "Enregistrer");
@@ -2290,7 +2293,8 @@ function referralsCard() {
         h("div", { class: "ptitle" }, h("h3", {}, "Réglages du bonus")),
         h("p", { class: "muted", style: { fontSize: "13px", margin: "4px 0 12px" } }, "Le bonus s'ajoute au quota du jour (et du mois) du parrain, uniquement pour les vidéos des stockages gratuits. Il n'est jamais attribué automatiquement."),
         h("div", { style: { display: "flex", gap: "14px", alignItems: "flex-end", flexWrap: "wrap" } },
-          l("Minutes / jour par ami validé", per), l("Bonus maximum (min / jour)", max), l("Ancienneté minimale du filleul (h)", age), save));
+          l("Minutes / jour par ami validé", per), l("Bonus maximum (min / jour)", max), l("Ancienneté minimale du filleul (h)", age),
+          l("Domaine du lien d'invitation", link), save));
     })();
     box.replaceChildren(
       h("div", { style: { display: "flex", gap: "14px", flexWrap: "wrap" } },

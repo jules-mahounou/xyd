@@ -73,6 +73,10 @@ begin
     'per_friend', coalesce((s->>'minutes_per_friend')::int, 30),
     'max_minutes', coalesce((s->>'max_minutes')::int, 120),
     'referred', p.referred_by is not null,
+    -- Lien à partager : domaine choisi dans l'admin, sinon le premier serveur actif, sinon xydhub.tech.
+    'link', rtrim(coalesce(nullif(s->>'invite_url', ''),
+                           (select public_url from public.deploy_servers where active order by priority, created_at limit 1),
+                           'https://xydhub.tech'), '/') || '/?invite=' || p.invite_code,
     'can_claim', p.referred_by is null and p.created_at > now() - make_interval(days => coalesce((s->>'claim_days')::int, 7))
   );
 end; $$;

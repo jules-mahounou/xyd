@@ -59,7 +59,8 @@ fun InviteCard() {
     val bonus = r.optInt("bonus_minutes")
     val max = r.optInt("max_minutes", 120).coerceAtLeast(1)
     val per = r.optInt("per_friend", 30)
-    val link = "https://xydhub.tech/?invite=$myCode"
+    // Lien fourni par le serveur (domaine réglable dans l'admin), sinon le domaine par défaut.
+    val link = r.optString("link").takeIf { it.startsWith("http") } ?: "https://xydhub.tech/?invite=$myCode"
 
     Column(
         Modifier.fillMaxWidth()
