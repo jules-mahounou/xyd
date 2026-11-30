@@ -458,6 +458,8 @@ const IC = {
   clock: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2",
   save: "M5 3h11l5 5v13H3V3zM7 3v6h8M7 21v-7h10v7",
   megaphone: "M3 11v2a1 1 0 001 1h2l5 4V6L6 10H4a1 1 0 00-1 1zM15 9a3 3 0 010 6M18 6a7 7 0 010 12",
+  gift: "M20 12v9H4v-9M2 7h20v5H2zM12 21V7M12 7H7.5a2.5 2.5 0 010-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 000-5C13 2 12 7 12 7z",
+  server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
   ticket: "M3 8a2 2 0 002-2h14a2 2 0 002 2v2a2 2 0 000 4v2a2 2 0 00-2 2H5a2 2 0 00-2-2v-2a2 2 0 000-4zM14 6v12",
   link: "M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1",
 };
@@ -801,10 +803,12 @@ const PAGES = [
   { sec: "Communauté" },
   { id: "requetes", label: "Requêtes", ic: "inbox", show: () => requestsAvailable },
   { id: "utilisateurs", label: "Utilisateurs", ic: "users", show: () => usersAvailable },
+  { id: "parrainages", label: "Parrainages", ic: "gift" },
   { sec: "Système" },
   { id: "telechargements", label: "Téléchargements", ic: "download", show: () => limitsAvailable },
   { id: "versions", label: "Mises à jour", ic: "upload" },
   { id: "stockages", label: "Stockages", ic: "db", show: () => storagesAvailable },
+  { id: "serveurs", label: "Serveurs", ic: "server" },
   { id: "categories", label: "Catégories", ic: "tag", show: () => catsAvailable },
 ];
 const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
@@ -869,6 +873,8 @@ function route() {
     case "utilisateurs": return simplePage(page, usersCard());
     case "telechargements": return simplePage(page, downloadsCard());
     case "stockages": return simplePage(page, h("div", {}, storageCard(), mediaCleanCard()));
+    case "parrainages": return simplePage(page, referralsCard());
+    case "serveurs": return simplePage(page, serversCard());
     case "categories": return simplePage(page, categoriesCard());
     default: go("#/");
   }
@@ -881,6 +887,8 @@ const PAGE_INFO = {
   utilisateurs: ["Utilisateurs", "Comptes, statuts et mail d'inscription."],
   telechargements: ["Téléchargements", "Limitation multicouche et consommation par personne."],
   stockages: ["Stockages", "Pool de stockages vidéo, remplissage par priorité."],
+  parrainages: ["Parrainages", "Invitations entre utilisateurs : analyse et validation des bonus en une fois."],
+  serveurs: ["Serveurs", "Serveurs FTP du site et des mises à jour : déploiement sur tous les actifs, secours pour l'app."],
   categories: ["Catégories", "Rangées affichées sur l'accueil de l'app, dans l'ordre."],
 };
 const phead = (title, sub) => h("div", { class: "phead" }, h("div", { class: "t" }, h("h2", {}, title), h("p", {}, sub)));
@@ -2222,6 +2230,174 @@ function versionsCard() {
   };
   render();
   return card;
+}
+
+// ---------------------------------------------------------------- parrainages
+const REF_FLAGS = {
+  recent: ["compte récent", "Le filleul s'est inscrit il y a moins du délai minimum."],
+  inactive: ["aucune activité", "Le filleul n'a encore rien téléchargé."],
+  blocked: ["compte bloqué", "Le filleul ou le parrain est bloqué."],
+  cap: ["plafond atteint", "Le parrain a déjà le bonus maximum."],
+  burst: ["rafale", "Beaucoup d'inscriptions avec ce code en 24 h."],
+  similar_email: ["e-mails proches", "Les e-mails du parrain et du filleul se ressemblent."],
+};
+const BLOCKING = ["cap", "blocked"];
+
+function referralsCard() {
+  const box = h("div", {}, h("div", { class: "card" }, skRows(4, true)));
+  let rows = [], settings = {};
+  const fm = (m) => m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? " " + (m % 60) : ""}` : `${m} min`;
+  async function reload() {
+    const [r, st] = await Promise.all([sb.rpc("admin_referrals"), sb.from("app_settings").select("value").eq("key", "referral").maybeSingle()]);
+    if (r.error) { box.replaceChildren(h("div", { class: "card empty" }, icon("gift"), h("div", {}, "Migration « referrals » pas encore appliquée (workflow Backend)."))); return; }
+    rows = r.data || []; settings = st.data?.value || {};
+    draw();
+  }
+  async function grant(ids, force) {
+    if (!ids.length) return toast("Rien à valider");
+    const { data, error } = await sb.rpc("admin_grant_referrals", { p_referees: ids, p_force: !!force });
+    if (error) return fail(error);
+    toast(`${data.granted} bonus validé${data.granted > 1 ? "s" : ""}` + (data.skipped ? ` · ${data.skipped} ignoré${data.skipped > 1 ? "s" : ""}` : ""));
+    reload();
+  }
+  function draw() {
+    const pending = rows.filter((x) => !x.granted);
+    const eligible = pending.filter((x) => !x.flags.length);
+    const flagged = pending.filter((x) => x.flags.length);
+    const granted = rows.filter((x) => x.granted);
+    const stat = (label, v, sub) => h("div", { class: "card", style: { flex: "1", minWidth: "150px" } },
+      h("div", { class: "muted", style: { fontSize: "12px" } }, label), h("div", { style: { fontSize: "26px", fontWeight: "700", margin: "4px 0" } }, String(v)), h("div", { class: "muted", style: { fontSize: "12px" } }, sub));
+    const row = (x, actions) => h("div", { style: { display: "flex", gap: "12px", alignItems: "center", padding: "10px 0", borderBottom: "1px solid #1e1e1e", flexWrap: "wrap" } },
+      h("div", { style: { flex: "1", minWidth: "220px" } },
+        h("div", { style: { fontWeight: "600" } }, x.referee, h("span", { class: "muted", style: { fontWeight: "400" } }, "  ← invité par  "), x.referrer),
+        h("div", { class: "muted", style: { fontSize: "12px", marginTop: "3px" } },
+          `${x.referee_email} · inscrit ${new Date(x.referee_created).toLocaleDateString("fr-FR")} · ${x.downloads} vidéo(s), ${x.minutes} min · bonus du parrain : +${fm(+x.referrer_bonus)}/j`),
+        x.flags.length ? h("div", { style: { marginTop: "5px", display: "flex", gap: "6px", flexWrap: "wrap" } },
+          ...x.flags.map((f) => h("span", { title: REF_FLAGS[f]?.[1] || f, style: { fontSize: "11px", padding: "2px 8px", borderRadius: "99px",
+            background: BLOCKING.includes(f) ? "#3a1416" : "#3a2e10", color: BLOCKING.includes(f) ? "#ff8a8a" : "#ffcf6b" } }, REF_FLAGS[f]?.[0] || f))) : ""),
+      ...actions);
+    const settingsForm = (() => {
+      const per = h("input", { type: "number", min: "0", value: settings.minutes_per_friend ?? 30, style: { width: "90px" } });
+      const max = h("input", { type: "number", min: "0", value: settings.max_minutes ?? 120, style: { width: "90px" } });
+      const age = h("input", { type: "number", min: "0", value: settings.min_account_hours ?? 24, style: { width: "90px" } });
+      const save = h("button", { class: "ghost", onclick: async () => {
+        const value = { ...settings, minutes_per_friend: +per.value, max_minutes: +max.value, min_account_hours: +age.value };
+        const { error } = await sb.from("app_settings").upsert({ key: "referral", value });
+        if (error) return fail(error); toast("Réglages enregistrés"); reload();
+      } }, "Enregistrer");
+      const l = (t, el) => h("label", { style: { display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px", color: "#999" } }, t, el);
+      return h("div", { class: "card", style: { marginTop: "14px" } },
+        h("div", { class: "ptitle" }, h("h3", {}, "Réglages du bonus")),
+        h("p", { class: "muted", style: { fontSize: "13px", margin: "4px 0 12px" } }, "Le bonus s'ajoute au quota du jour (et du mois) du parrain, uniquement pour les vidéos des stockages gratuits. Il n'est jamais attribué automatiquement."),
+        h("div", { style: { display: "flex", gap: "14px", alignItems: "flex-end", flexWrap: "wrap" } },
+          l("Minutes / jour par ami validé", per), l("Bonus maximum (min / jour)", max), l("Ancienneté minimale du filleul (h)", age), save));
+    })();
+    box.replaceChildren(
+      h("div", { style: { display: "flex", gap: "14px", flexWrap: "wrap" } },
+        stat("Éligibles", eligible.length, "sans alerte, prêts à valider"),
+        stat("À vérifier", flagged.length, "avec alerte"),
+        stat("Validés", granted.length, "bonus actifs")),
+      h("div", { class: "card", style: { marginTop: "14px" } },
+        h("div", { class: "ptitle", style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" } },
+          h("h3", {}, "En attente"),
+          h("button", { disabled: !eligible.length, onclick: async () => {
+            if (!(await uiConfirm(`Valider les ${eligible.length} parrainage(s) éligible(s) ? Chaque parrain reçoit +${fm(settings.minutes_per_friend ?? 30)}/jour par ami, sans dépasser +${fm(settings.max_minutes ?? 120)}.`,
+              { title: "Valider les bonus", ok: "Tout valider" }))) return;
+            grant(eligible.map((x) => x.referee_id), false);
+          } }, `Tout valider (${eligible.length} éligible${eligible.length > 1 ? "s" : ""})`)),
+        pending.length ? h("div", {}, ...eligible.map((x) => row(x, [h("button", { class: "ghost sm", onclick: () => grant([x.referee_id], false) }, "Valider")])),
+          ...flagged.map((x) => row(x, x.flags.some((f) => BLOCKING.includes(f)) ? [h("span", { class: "muted", style: { fontSize: "12px" } }, "non validable")]
+            : [h("button", { class: "ghost sm", onclick: async () => {
+              if (await uiConfirm(`Valider malgré l'alerte (${x.flags.map((f) => REF_FLAGS[f]?.[0] || f).join(", ")}) ?`, { title: "Valider quand même", ok: "Valider" })) grant([x.referee_id], true);
+            } }, "Valider quand même")])))
+          : h("p", { class: "muted" }, "Aucun parrainage en attente.")),
+      h("div", { class: "card", style: { marginTop: "14px" } },
+        h("div", { class: "ptitle" }, h("h3", {}, "Bonus validés")),
+        granted.length ? h("div", {}, ...granted.map((x) => row(x, [h("button", { class: "ghost sm danger", onclick: async () => {
+          if (!(await uiConfirm(`Retirer le bonus de ${x.referrer} pour ${x.referee} ?`, { title: "Retirer le bonus", ok: "Retirer", danger: true }))) return;
+          const { error } = await sb.rpc("admin_revoke_referral", { p_referee: x.referee_id }); if (error) return fail(error); toast("Bonus retiré"); reload();
+        } }, "Retirer")]))) : h("p", { class: "muted" }, "Aucun bonus validé pour l'instant.")),
+      settingsForm);
+  }
+  reload();
+  return box;
+}
+
+// ---------------------------------------------------------------- serveurs (FTP)
+function serversCard() {
+  const box = h("div", {}, h("div", { class: "card" }, skRows(3, true)));
+  let list = [], editing = null;
+  async function reload() {
+    const r = await sb.from("deploy_servers").select("id,name,public_url,host,port,username,remote_dir,protocol,active,priority,fallback_of,last_deploy_at,last_status,password_vault").order("priority").order("created_at");
+    if (r.error) { box.replaceChildren(h("div", { class: "card empty" }, icon("server"), h("div", {}, "Migration « deploy_servers » pas encore appliquée (workflow Backend)."))); return; }
+    list = r.data || []; draw();
+  }
+  function form(x) {
+    const isNew = !x.id;
+    const f = {
+      name: h("input", { value: x.name || "", placeholder: "Nouveau domaine" }),
+      url: h("input", { value: x.public_url || "", placeholder: "https://mon-domaine.com" }),
+      host: h("input", { value: x.host || "", placeholder: "ftp.mon-domaine.com" }),
+      port: h("input", { type: "number", value: x.port || 21, style: { width: "90px" } }),
+      user: h("input", { value: x.username || "" }),
+      pass: h("input", { type: "password", placeholder: x.password_vault ? "•••••• (inchangé si vide)" : "Mot de passe FTP" }),
+      dir: h("input", { value: x.remote_dir || "", placeholder: "vide = dossier d'arrivée (ex. htdocs)" }),
+      proto: h("select", {}, h("option", { value: "ftp", selected: x.protocol !== "ftps" }, "FTP"), h("option", { value: "ftps", selected: x.protocol === "ftps" }, "FTPS (chiffré)")),
+      prio: h("input", { type: "number", value: x.priority ?? (list.length + 1), style: { width: "90px" } }),
+      fb: h("select", {}, h("option", { value: "" }, "— aucun (serveur principal) —"),
+        ...list.filter((o) => o.id !== x.id).map((o) => h("option", { value: o.id, selected: o.id === x.fallback_of }, `Secours de : ${o.name}`))),
+      active: h("input", { type: "checkbox", checked: x.active ?? true }),
+    };
+    const l = (t, el) => h("label", { style: { display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px", color: "#999", marginTop: "10px" } }, t, el);
+    const save = h("button", { onclick: async () => {
+      save.disabled = true;
+      const { error } = await sb.rpc("admin_save_deploy_server", {
+        p_id: x.id || null, p_name: f.name.value, p_public_url: f.url.value, p_host: f.host.value, p_port: +f.port.value || 21,
+        p_username: f.user.value, p_password: f.pass.value, p_remote_dir: f.dir.value, p_protocol: f.proto.value,
+        p_active: f.active.checked, p_priority: +f.prio.value || 1, p_fallback_of: f.fb.value || null });
+      save.disabled = false;
+      if (error) return fail(error);
+      toast("Serveur enregistré"); editing = null; reload();
+    } }, isNew ? "Ajouter le serveur" : "Enregistrer");
+    return h("div", { class: "card", style: { marginBottom: "14px" } },
+      h("div", { class: "ptitle" }, h("h3", {}, isNew ? "Nouveau serveur" : "Modifier " + x.name)),
+      h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: "0 16px" } },
+        l("Nom", f.name), l("Adresse publique (domaine)", f.url), l("Hôte FTP", f.host), l("Port", f.port),
+        l("Utilisateur FTP", f.user), l("Mot de passe FTP (stocké chiffré)", f.pass), l("Dossier distant", f.dir), l("Protocole", f.proto),
+        l("Priorité (1 = essayé en premier)", f.prio), l("Rôle", f.fb)),
+      h("label", { class: "check", style: { display: "flex", marginTop: "14px" } }, f.active, "Actif (reçoit chaque déploiement)"),
+      h("div", { style: { display: "flex", gap: "8px", marginTop: "16px" } }, save, h("button", { class: "ghost", onclick: () => { editing = null; draw(); } }, "Annuler")));
+  }
+  function draw() {
+    const nameOf = (id) => list.find((o) => o.id === id)?.name || "?";
+    box.replaceChildren(
+      editing ? form(editing) : h("div", { style: { marginBottom: "14px", display: "flex", gap: "8px", flexWrap: "wrap" } },
+        h("button", { onclick: () => { editing = {}; draw(); } }, icon("plus"), " Serveur")),
+      h("div", { class: "card" },
+        h("p", { class: "muted", style: { fontSize: "13px", marginTop: "0" } },
+          "Chaque déploiement (site, admin, APK, fichiers de version) est envoyé sur tous les serveurs actifs. Le serveur des secrets GitHub (xydhub.tech) reste toujours servi tant qu'il n'est pas ajouté ici. " +
+          "Dans l'app, les domaines sont essayés dans l'ordre : chaque principal puis ses secours ; l'app installe la version la plus récente trouvée, depuis le premier domaine qui répond."),
+        list.length ? h("div", {}, ...list.map((x) => h("div", { style: { display: "flex", gap: "12px", alignItems: "center", padding: "12px 0", borderBottom: "1px solid #1e1e1e", flexWrap: "wrap" } },
+          h("div", { style: { flex: "1", minWidth: "220px" } },
+            h("div", { style: { fontWeight: "600" } }, x.name, " ",
+              h("span", { class: "pill", style: { fontSize: "11px", marginLeft: "6px" } }, x.fallback_of ? "secours de " + nameOf(x.fallback_of) : "principal"),
+              x.active ? "" : h("span", { class: "pill", style: { fontSize: "11px", marginLeft: "6px" } }, "inactif")),
+            h("div", { class: "muted", style: { fontSize: "12px", marginTop: "3px" } }, `${x.public_url} · ${x.protocol.toUpperCase()} ${x.host}:${x.port} · priorité ${x.priority}${x.password_vault ? "" : " · ⚠ mot de passe manquant"}`),
+            h("div", { style: { fontSize: "12px", marginTop: "3px", color: (x.last_status || "").startsWith("ok") ? "#6fd08c" : "#ff8a8a" } },
+              x.last_deploy_at ? `Dernier déploiement : ${new Date(x.last_deploy_at).toLocaleString("fr-FR")} · ${x.last_status}` : "Jamais déployé")),
+          h("button", { class: "ghost sm", onclick: async () => {
+            try { const r = await fetch(x.public_url + "/xyd.json?t=" + Date.now(), { cache: "no-store" }); toast(r.ok ? `${x.name} répond (xyd.json : HTTP ${r.status})` : `${x.name} : HTTP ${r.status}`); }
+            catch { toast(`${x.name} injoignable depuis ce navigateur (ou CORS)`); }
+          } }, "Tester"),
+          h("button", { class: "ghost sm", onclick: () => { editing = x; draw(); } }, "Modifier"),
+          h("button", { class: "ghost sm danger", onclick: async () => {
+            if (!(await uiConfirm(`Supprimer le serveur « ${x.name} » ? Il ne recevra plus les déploiements.`, { title: "Supprimer", ok: "Supprimer", danger: true }))) return;
+            const { error } = await sb.rpc("admin_delete_deploy_server", { p_id: x.id }); if (error) return fail(error); toast("Serveur supprimé"); reload();
+          } }, "Supprimer"))))
+          : h("p", { class: "muted" }, "Aucun serveur ajouté : seul xydhub.tech (secrets GitHub) est déployé.")));
+  }
+  reload();
+  return box;
 }
 
 // ---------------------------------------------------------------- soirées ciné

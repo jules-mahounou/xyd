@@ -116,6 +116,12 @@
     Télécharger pour Android
   </a>
   <p class="meta" id="meta">Android 8.0 ou plus récent</p>
+  <!-- Lien d'invitation (?invite=CODE) : le code à saisir à l'inscription. -->
+  <div id="invite" hidden style="margin:18px auto 0;max-width:340px;padding:14px 16px;border-radius:14px;border:1px solid rgba(255,255,255,.14);background:rgba(47,91,255,.12);text-align:center">
+    <div style="font-size:13px;color:#aab">Un ami t'invite. À l'inscription, mets ce code :</div>
+    <div id="invite-code" style="font:700 26px/1.3 ui-monospace,Menlo,monospace;letter-spacing:4px;color:#fff;margin-top:6px"></div>
+    <button id="invite-copy" type="button" style="margin-top:8px;padding:8px 16px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:transparent;color:#fff;font-size:13px">Copier le code</button>
+  </div>
   <p class="desk">Ouvre cette page sur ton téléphone Android pour installer l'application.</p>
 
   <!-- Vidéo de présentation de la v2 (boucle muette, 1,3 Mo) ; l'image s'affiche le temps du chargement. -->
@@ -138,6 +144,17 @@
   <footer>xydhub.tech</footer>
 </main>
 <script>
+  // Lien d'invitation : affiche le code (lettres et chiffres seulement).
+  (function () {
+    var c = (new URLSearchParams(location.search).get("invite") || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+    if (!c) return;
+    document.getElementById("invite-code").textContent = c;
+    document.getElementById("invite").hidden = false;
+    document.getElementById("invite-copy").onclick = function () {
+      (navigator.clipboard ? navigator.clipboard.writeText(c) : Promise.reject()).then(
+        function () { document.getElementById("invite-copy").textContent = "Code copié ✓"; }, function () {});
+    };
+  })();
   // Affiche la taille réelle de l'APK publié (requête HEAD, même domaine).
   fetch("xyd.apk", { method: "HEAD", cache: "no-store" }).then(function (r) {
     var n = +r.headers.get("content-length");

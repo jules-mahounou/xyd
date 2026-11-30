@@ -365,8 +365,15 @@ object Repo {
 
     suspend fun checkUpdate() {
         if (!Supabase.configured) return
+        if (!::ctx.isInitialized) return
+        // Liste des domaines à jour (cache gardé si Supabase est injoignable).
+        Mirrors.refresh(ctx)
         // Bêta : suit son propre fichier de version (jamais la version prod), sans mise à jour forcée.
-        val v = runCatching { if (BuildConfig.BETA) latestBeta() else Supabase.latestVersion() }.getOrNull() ?: return
+        // Prod : Supabase + xyd.json de chaque domaine ; on garde la version la plus récente trouvée.
+        val v = runCatching {
+            if (BuildConfig.BETA) Mirrors.best(ctx, "xyd-beta.json", null)?.copy(minVersionCode = 0)
+            else Mirrors.best(ctx, "xyd.json", runCatching { Supabase.latestVersion() }.getOrNull())
+        }.getOrNull() ?: return
         update.value = if (v.versionCode > BuildConfig.VERSION_CODE && v.apkUrl.isNotBlank()) v else null
     }
 }

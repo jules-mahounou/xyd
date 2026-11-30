@@ -150,7 +150,7 @@ jobs:
 
       # La bêta de la branche design/beta est mise en ligne à côté de l'APK prod.
       # « xyd β » lit xyd-beta.json et propose la mise à jour toute seule (jamais forcée).
-      - name: Upload FTP bêta (xyd-beta.apk + xyd-beta.json)
+      - name: Upload FTP bêta (xyd-beta.apk + xyd-beta.json, tous les serveurs)
         if: steps.beta.outputs.ok == 'true' && github.ref == 'refs/heads/design/beta'
         env:
           FTP_HOST: ${{ secrets.FTP_HOST }}
@@ -159,10 +159,8 @@ jobs:
           FTP_DIR: ${{ vars.FTP_DIR }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
           SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          if [ -z "$FTP_HOST" ]; then echo "::warning::FTP non configuré : bêta non mise en ligne."; exit 0; fi
-          DIR="${FTP_DIR#/}"; DIR="${DIR%/}"; [ "$DIR" = "." ] && DIR=""
-          up() { curl -sS --fail --ftp-create-dirs --user "$FTP_USER:$FTP_PASSWORD" -T "$1" "ftp://$FTP_HOST/${DIR:+$DIR/}$2"; }
           CODE=${{ steps.v.outputs.code }}
           # La bêta montre le visuel préparé pour la prochaine version : aperçu avant publication.
           NEXT='{}'
@@ -171,16 +169,15 @@ jobs:
             NEXT=$(curl -sS "$SUPABASE_URL/rest/v1/app_settings?key=eq.next_release&select=value" -H "apikey: $SERVICE_KEY" "${AUTH[@]}" | jq -c '.[0].value // {}' 2>/dev/null || echo '{}')
           fi
           IMG=$(echo "$NEXT" | jq -r '.image_url // empty'); MT=$(echo "$NEXT" | jq -r '.media_type // "image"'); VID=$(echo "$NEXT" | jq -r '.video_url // empty')
+          # {{BASE}} = adresse de chaque serveur : chaque miroir sert son propre APK.
           jq -n --argjson c "$CODE" --arg n "${{ steps.v.outputs.name }}-beta" \
-            --arg u "https://xydhub.tech/xyd-beta.apk?v=$CODE" --arg l "$(printf '%s' "$COMMIT_MSG" | head -1)" \
+            --arg u "{{BASE}}/xyd-beta.apk?v=$CODE" --arg l "$(printf '%s' "$COMMIT_MSG" | head -1)" \
             --argjson s "$(stat -c%s xyd-beta.apk)" --arg i "$IMG" --arg mt "$MT" --arg vid "$VID" \
             '{version_code:$c, version_name:$n, apk_url:$u, changelog:$l, size_bytes:$s,
               image_url:(if $i == "" then null else $i end), media_type:$mt, video_url:(if $vid == "" then null else $vid end)}' > xyd-beta.json
           cat xyd-beta.json
           # APK d'abord, puis le fichier de version : l'appli ne voit jamais une version dont l'APK n'est pas encore en ligne.
-          up xyd-beta.apk xyd-beta.apk
-          up xyd-beta.json xyd-beta.json
-          echo "Bêta en ligne : https://xydhub.tech/xyd-beta.apk"
+          python3 .github/scripts/ftp_deploy.py --check xyd-beta.json xyd-beta.apk:xyd-beta.apk xyd-beta.json:xyd-beta.json
 
       # ------------------------------------------------------------ Publication
       - name: Release GitHub
@@ -192,7 +189,7 @@ jobs:
           body: ${{ inputs.changelog }}
           files: xyd.apk
 
-      - name: Upload FTP (xydhub.tech)
+      - name: Upload FTP (xyd.apk + xyd.json, tous les serveurs)
         if: env.PUBLISH == 'true'
         env:
           FTP_HOST: ${{ secrets.FTP_HOST }}
@@ -200,12 +197,26 @@ jobs:
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
           # Vide = dossier d'arrivée de la connexion FTP (chez xydhub.tech, c'est déjà /htdocs).
           FTP_DIR: ${{ vars.FTP_DIR }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force == false && 'false' || 'true' }}
+          CHANGELOG: ${{ inputs.changelog }}
         run: |
-          if [ -z "$FTP_HOST" ]; then echo "::warning::FTP non configuré : upload manuel de xyd.apk requis."; exit 0; fi
-          DIR="${FTP_DIR#/}"; DIR="${DIR%/}"; [ "$DIR" = "." ] && DIR=""
-          up() { curl -sS --fail --ftp-create-dirs --user "$FTP_USER:$FTP_PASSWORD" -T "$1" "ftp://$FTP_HOST/${DIR:+$DIR/}$2"; }
-          up xyd.apk "xyd.apk"
-          echo "APK en ligne : https://xydhub.tech/xyd.apk"
+          CODE=${{ steps.v.outputs.code }}
+          MIN=0; [ "$FORCE" = "true" ] && MIN=$CODE
+          NEXT='{}'
+          if [ -n "$SUPABASE_SERVICE_ROLE_KEY" ] && [ -n "$SUPABASE_URL" ]; then
+            AUTH=(); [[ "$SUPABASE_SERVICE_ROLE_KEY" == eyJ* ]] && AUTH=(-H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY")
+            NEXT=$(curl -sS "$SUPABASE_URL/rest/v1/app_settings?key=eq.next_release&select=value" -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" "${AUTH[@]}" | jq -c '.[0].value // {}' 2>/dev/null || echo '{}')
+          fi
+          IMG=$(echo "$NEXT" | jq -r '.image_url // empty'); MT=$(echo "$NEXT" | jq -r '.media_type // "image"'); VID=$(echo "$NEXT" | jq -r '.video_url // empty')
+          [ -n "$CHANGELOG" ] || CHANGELOG=$(echo "$NEXT" | jq -r '.changelog // empty')
+          # Fichier de version servi par chaque serveur : l'app le lit quand Supabase ou un domaine est injoignable.
+          jq -n --argjson c "$CODE" --arg n "${{ steps.v.outputs.name }}" --argjson m "$MIN" \
+            --arg u "{{BASE}}/xyd.apk?v=$CODE" --arg l "$CHANGELOG" --argjson s "$(stat -c%s xyd.apk)" --arg i "$IMG" --arg mt "$MT" --arg vid "$VID" \
+            '{version_code:$c, version_name:$n, min_version_code:$m, apk_url:$u, changelog:$l, size_bytes:$s,
+              image_url:(if $i == "" then null else $i end), media_type:$mt, video_url:(if $vid == "" then null else $vid end)}' > xyd.json
+          cat xyd.json
+          python3 .github/scripts/ftp_deploy.py --check xyd.json xyd.apk:xyd.apk xyd.json:xyd.json
 
       - name: Déclarer la version dans Supabase
         if: env.PUBLISH == 'true'

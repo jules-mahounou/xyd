@@ -185,6 +185,7 @@ fun AuthSheet() {
     var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var pass by rememberSaveable { mutableStateOf("") }
+    var invite by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -216,6 +217,9 @@ fun AuthSheet() {
                     )
                     if (mailErr != null) throw Exception("Envoi du mail externe impossible : $mailErr")
                     Repo.signUp(email, pass, name)
+                    // Code de parrainage facultatif : une erreur ne bloque pas l'inscription
+                    // (il pourra être saisi ensuite dans les réglages, pendant quelques jours).
+                    if (invite.isNotBlank()) runCatching { Supabase.claimReferral(invite) }
                 } else {
                     Repo.signIn(email, pass)
                 }
@@ -252,7 +256,11 @@ fun AuthSheet() {
             }
             Field(email, { email = it.trim() }, "Email", KeyboardType.Email)
             Spacer(Modifier.height(12.dp))
-            Field(pass, { pass = it }, "Mot de passe", KeyboardType.Password, password = true, done = ::submit)
+            Field(pass, { pass = it }, "Mot de passe", KeyboardType.Password, password = true, done = if (signup) null else ::submit)
+            if (signup) {
+                Spacer(Modifier.height(12.dp))
+                Field(invite, { invite = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(8) }, "Code d'invitation (facultatif)", KeyboardType.Ascii, done = ::submit)
+            }
             err?.let {
                 Spacer(Modifier.height(12.dp))
                 Text(it, color = Xyd.Danger, fontSize = 13.sp)
@@ -856,6 +864,10 @@ fun SettingsSheet(onDismiss: () -> Unit) {
             session?.let {
                 Label("Profil")
                 ProfileEditor()
+            }
+            session?.let {
+                Spacer(Modifier.height(16.dp))
+                InviteCard()
             }
 
             Label("Orientation du lecteur")

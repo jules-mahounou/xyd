@@ -168,7 +168,7 @@ fun UpdateGate() {
                         s is Updater.State.Downloading -> {}
                         !canInstall -> Updater.openInstallPermission(ctx)
                         s is Updater.State.Ready -> Updater.install(ctx)
-                        else -> scope.launch { Updater.download(ctx, info.apkUrl) }
+                        else -> scope.launch { Updater.download(ctx, info.apkUrls.ifEmpty { listOf(info.apkUrl) }) }
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),

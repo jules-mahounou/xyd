@@ -174,6 +174,15 @@ object Supabase {
         runCatching { authed("/storage/v1/object/avatars/$path", "DELETE") }
     }
 
+    // ---------- Parrainage ----------
+
+    suspend fun myReferral(): JSONObject = JSONObject(authedOk("/rest/v1/rpc/my_referral", "POST", "{}"))
+
+    suspend fun claimReferral(code: String): String {
+        val o = JSONObject(authedOk("/rest/v1/rpc/claim_referral", "POST", JSONObject().put("p_code", code.trim()).toString()))
+        return o.optString("referrer")
+    }
+
     // ---------- Soirées ciné ----------
 
     suspend fun upcomingEvents(): String = authedOk("/rest/v1/rpc/upcoming_events", "POST", "{}")

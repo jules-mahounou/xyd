@@ -155,6 +155,7 @@ declare
   v_key     text; v_storage uuid; v_size bigint; v_dur int;
   b         public.storage_backends;
   v_bill    text; v_billable boolean := false;
+  v_bonus   numeric := 0;
   v_cap     bigint; v_bcap int; v_ttl int;
   g         public.download_grants;
   u         public.storage_usage_daily;
@@ -229,6 +230,11 @@ begin
     if v_daily <= 0 then
       return public.dl_refuse(v_uid, null, 'blocked', 403, 'Les téléchargements sont désactivés pour ton compte. Contacte l''administrateur.', null);
     end if;
+    -- Bonus de parrainage (validé par l'admin) : uniquement pour les vidéos des stockages gratuits.
+    if not v_billable then
+      v_bonus := coalesce(public.referral_bonus(v_uid), 0);
+      v_daily := v_daily + v_bonus;
+    end if;
     select count(*), min(last_charge_at) into v_burst, v_oldest from public.download_grants
      where user_id = v_uid and last_charge_at > now() - make_interval(mins => (s->>'burst_window_min')::int);
     if v_burst >= (s->>'burst_files')::int then
@@ -250,7 +256,7 @@ begin
     end if;
     select coalesce(sum(minutes), 0) into v_used_m from public.download_grants
      where user_id = v_uid and day >= date_trunc('month', v_today)::date;
-    if v_used_m > 0 and v_used_m + v_min > (s->>'user_monthly_minutes')::numeric then
+    if v_used_m > 0 and v_used_m + v_min > (s->>'user_monthly_minutes')::numeric + v_bonus * 30 then
       return public.dl_refuse(v_uid, null, 'monthly', 429,
         format('Limite du mois atteinte (%s h de vidéo). Elle se renouvelle le 1er du mois.', round((s->>'user_monthly_minutes')::numeric / 60)),
         (date_trunc('month', v_today) + interval '1 month')::timestamp at time zone 'utc');

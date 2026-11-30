@@ -132,6 +132,8 @@ data class AppVersion(
     /** "image", "gif" ou "video". */
     val mediaType: String = "image",
     val videoUrl: String? = null,
+    /** APK de cette version sur chaque domaine qui la propose, dans l'ordre d'essai. */
+    val apkUrls: List<String> = emptyList(),
 )
 
 /** Type de requête envoyée depuis l'accueil (clé stockée en base → libellé affiché). */

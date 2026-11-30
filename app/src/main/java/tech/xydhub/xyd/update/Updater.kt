@@ -37,10 +37,28 @@ object Updater {
         }.getOrDefault(0L)
     }
 
-    suspend fun download(ctx: Context, url: String) {
+    /** Essaie chaque domaine dans l'ordre jusqu'à ce qu'un APK soit téléchargé en entier. */
+    suspend fun download(ctx: Context, urls: List<String>) {
         if (state.value is State.Downloading) return
+        var last: Exception? = null
+        for (u in urls.distinct()) {
+            try {
+                fetch(ctx, u)
+                state.value = State.Ready
+                install(ctx)
+                return
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        state.value = State.Error(last?.message ?: "Échec du téléchargement")
+    }
+
+    suspend fun download(ctx: Context, url: String) = download(ctx, listOf(url))
+
+    private suspend fun fetch(ctx: Context, url: String) {
         state.value = State.Downloading(0f)
-        try {
+        run {
             withContext(Dispatchers.IO) {
                 val out = apkFile(ctx)
                 val tmp = File(out.path + ".tmp")
@@ -71,10 +89,6 @@ object Updater {
                 out.delete()
                 if (!tmp.renameTo(out)) throw IOException("Écriture impossible")
             }
-            state.value = State.Ready
-            install(ctx)
-        } catch (e: Exception) {
-            state.value = State.Error(e.message ?: "Échec du téléchargement")
         }
     }
 
