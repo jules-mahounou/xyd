@@ -4,6 +4,11 @@ name: Synchroniser les serveurs
 # avec leurs fichiers de version. À lancer après l'ajout d'un nouveau serveur (Actions → Run workflow).
 on:
   workflow_dispatch:
+    inputs:
+      list_only:
+        description: "Diagnostic : afficher seulement les dossiers de chaque serveur (rien n'est envoyé)"
+        type: boolean
+        default: false
 
 jobs:
   sync:
@@ -20,7 +25,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Diagnostic des dossiers
+        if: inputs.list_only
+        run: python3 .github/scripts/ftp_deploy.py --list
+
       - name: Préparer les fichiers
+        if: ${{ !inputs.list_only }}
         run: |
           set -e
           sed -i "s#__SUPABASE_URL__#${SUPABASE_URL%/}#; s#__SUPABASE_ANON_KEY__#${SUPABASE_ANON_KEY}#" web/admin/index.html
@@ -39,6 +49,7 @@ jobs:
           ls -la out
 
       - name: Envoyer sur tous les serveurs
+        if: ${{ !inputs.list_only }}
         run: |
           PAIRS=()
           for f in index.html .htaccess logo.svg robots.txt sitemap.xml site.webmanifest og-image.png apercu.jpg xyd-v2.mp4 xyd-v2.jpg apple-touch-icon.png icon-192.png icon-512.png admin/index.html; do

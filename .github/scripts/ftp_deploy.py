@@ -101,8 +101,34 @@ def deploy(s, pairs, check):
         print(f"  ✓ {base}/{check} répond")
 
 
+def listing():
+    """Diagnostic : contenu du dossier d'arrivée (et d'un niveau en dessous) de chaque serveur."""
+    for s in servers():
+        print(f"▶ {s['name']} ({s['public_url']})")
+        try:
+            f = connect(s)
+            print(f"  dossier d'arrivée : {f.pwd()}")
+            for name in sorted(f.nlst()):
+                if name in (".", ".."):
+                    continue
+                sub = ""
+                try:
+                    here = f.pwd(); f.cwd(name)
+                    sub = "/  → " + ", ".join(sorted(n for n in f.nlst() if n not in (".", ".."))[:12])
+                    f.cwd(here)
+                except Exception:
+                    pass
+                print(f"  {name}{sub}")
+            f.quit()
+        except Exception as e:
+            print(f"  échec : {e}")
+    return 0
+
+
 def main():
     args = sys.argv[1:]
+    if args[:1] == ["--list"]:
+        return listing()
     check = None
     if args[:1] == ["--check"]:
         check, args = args[1], args[2:]
