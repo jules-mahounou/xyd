@@ -184,7 +184,7 @@ Deno.serve(async (req) => {
     if (body.action === "setup-cors") {
       if (!validId(body.storage_id)) return json({ error: "storage_id invalide" }, 400);
       const origins = (Array.isArray(body.origins) ? body.origins : [])
-        .filter((o): o is string => typeof o === "string" && /^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(o));
+        .filter((o): o is string => typeof o === "string" && (o === "*" || /^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(o)));
       if (!origins.length) return json({ error: "Origine invalide" }, 400);
       const service = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
       const { data: rows } = await supabase.from("storage_backends").select("provider, bucket").eq("id", body.storage_id).single();

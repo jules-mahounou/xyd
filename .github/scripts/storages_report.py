@@ -27,7 +27,7 @@ def admin_origins():
 
 def fix_cors(c, bucket, origins):
     c.put_bucket_cors(Bucket=bucket, CORSConfiguration={"CORSRules": [{
-        "AllowedOrigins": origins, "AllowedMethods": ["PUT", "GET", "HEAD"],
+        "AllowedOrigins": ["*"], "AllowedMethods": ["PUT", "GET", "HEAD"],
         "AllowedHeaders": ["*"], "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 3600}]})
 
 

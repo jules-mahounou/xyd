@@ -1939,13 +1939,8 @@ function storageCard() {
     };
     // Pose la règle CORS qui autorise l'envoi depuis cette page (B2 : s3_put n'est pas proposé dans leur interface web).
     const cors = async () => {
-      // Toutes les adresses d'où l'admin peut être ouverte : cette page, xydhub.tech et chaque serveur, en https et http.
-      const hosts = new Set([location.hostname.replace(/^www\./, ""), "xydhub.tech"]);
-      try {
-        const ds = await sb.from("deploy_servers").select("public_url");
-        for (const d of ds.data || []) { const hh = (d.public_url || "").replace(/^\w+:\/\//, "").split("/")[0].replace(/^www\./, ""); if (hh) hosts.add(hh); }
-      } catch {}
-      const origins = [...new Set([location.origin, ...[...hosts].flatMap((hh) => ["https", "http"].flatMap((sc) => [`${sc}://${hh}`, `${sc}://www.${hh}`]))])];
+      // « * » : toutes les adresses. Sans risque : chaque envoi/lecture exige un lien signé par le serveur xyd.
+      const origins = ["*"];
       status.textContent = "Configuration CORS…"; status.style.color = "";
       try {
         let r = await r2({ action: "setup-cors", storage_id: x.id, origins });
