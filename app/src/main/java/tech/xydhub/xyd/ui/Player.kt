@@ -95,6 +95,9 @@ import tech.xydhub.xyd.data.Playable
 import tech.xydhub.xyd.data.Repo
 import tech.xydhub.xyd.download.Downloads
 import tech.xydhub.xyd.player.Players
+import androidx.compose.foundation.verticalScroll
+import tech.xydhub.xyd.data.Supabase
+import kotlinx.coroutines.launch
 
 @Composable
 fun PlayerScreen(mediaId: String, onPlay: (String) -> Unit, onClose: () -> Unit) {
@@ -134,6 +137,7 @@ fun PlayerScreen(mediaId: String, onPlay: (String) -> Unit, onClose: () -> Unit)
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var ended by remember { mutableStateOf(false) }
+    var reporting by remember { mutableStateOf(false) }
 
     // L'id est lu sur le MediaItem courant (et non capturé) pour rester juste lors d'un changement d'épisode.
     fun save() {
@@ -528,6 +532,7 @@ fun PlayerScreen(mediaId: String, onPlay: (String) -> Unit, onClose: () -> Unit)
                     position = position, duration = duration, hasNext = next != null, error = error, mode = mode,
                     speed = speed, zoom = zoom,
                     onBack = onClose,
+                    onReport = { player.pause(); reporting = true },
                     onToggle = { if (player.isPlaying) player.pause() else { if (ended) player.seekTo(0); ended = false; player.play() }; poke() },
                     onSeek = { player.seekTo(it); position = it; poke() },
                     onRewind = { player.seekBack(); poke() },
@@ -549,6 +554,10 @@ fun PlayerScreen(mediaId: String, onPlay: (String) -> Unit, onClose: () -> Unit)
                 )
             }
         }
+    }
+
+    if (reporting && playable != null) {
+        ReportDialog(playable, player.currentPosition, error) { reporting = false }
     }
 
     if (landscape) {
@@ -580,6 +589,7 @@ private fun Controls(
     speed: Float,
     zoom: Boolean,
     onBack: () -> Unit,
+    onReport: () -> Unit,
     onToggle: () -> Unit,
     onSeek: (Long) -> Unit,
     onRewind: () -> Unit,
@@ -622,6 +632,7 @@ private fun Controls(
                 }
                 IconButton(onClick = onLock) { Icon(XIcons.LockOpen, "Verrouiller l'écran", tint = Color.White) }
             }
+            IconButton(onClick = onReport) { Icon(XIcons.Flag, "Signaler un problème", tint = Color.White) }
             IconButton(onClick = onRotate) {
                 Box(contentAlignment = Alignment.BottomEnd) {
                     Icon(XIcons.Rotate, "Orientation", tint = Color.White)
@@ -787,3 +798,71 @@ private fun PortraitDetails(
     }
 }
 
+
+
+private val REPORT_REASONS = listOf(
+    "Ne se lance pas", "Pas de son", "Son ou image décalés", "Mauvais épisode / mauvais film",
+    "Mauvaise qualité d'image", "S'arrête en cours de route", "Autre",
+)
+
+/** « Signaler la vidéo » : motif + précision facultative, envoyé à l'admin avec la vidéo et le moment. */
+@Composable
+private fun ReportDialog(p: Playable, positionMs: Long, error: String?, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var reason by remember { mutableStateOf(if (error != null) REPORT_REASONS[0] else "") }
+    var note by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { if (!sending) onDismiss() },
+        containerColor = Xyd.Card,
+        title = { Text("Signaler un problème", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                Text(
+                    (if (p.episode != null) "${p.title.name} · ${p.shortLabel}" else p.title.name) + " · à ${fmtClock(positionMs)}",
+                    color = Xyd.Muted, fontSize = 13.sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                REPORT_REASONS.forEach { r ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { reason = r }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.RadioButton(
+                            selected = reason == r, onClick = { reason = r },
+                            colors = androidx.compose.material3.RadioButtonDefaults.colors(selectedColor = Color.White, unselectedColor = Xyd.Muted),
+                        )
+                        Text(r, fontSize = 14.sp)
+                    }
+                }
+                androidx.compose.material3.OutlinedTextField(
+                    note, { note = it.take(500) }, Modifier.fillMaxWidth().padding(top = 8.dp),
+                    placeholder = { Text("Précision (facultatif)", color = Xyd.Muted) }, minLines = 2, maxLines = 4,
+                )
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(enabled = reason.isNotEmpty() && !sending, onClick = {
+                sending = true
+                val msg = buildString {
+                    append(reason).append(" — ").append(p.title.name)
+                    if (p.episode != null) append(" · ").append(p.label)
+                    append(" · à ").append(fmtClock(positionMs))
+                    if (note.isNotBlank()) append("\n").append(note.trim())
+                    if (error != null) append("\nErreur affichée : ").append(error)
+                }
+                scope.launch {
+                    val ok = runCatching { Supabase.reportVideo(p.mediaId, msg, positionMs) }
+                    android.widget.Toast.makeText(
+                        ctx, if (ok.isSuccess) "Merci, c'est signalé." else (ok.exceptionOrNull()?.message ?: "Envoi impossible"),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                    sending = false
+                    if (ok.isSuccess) onDismiss()
+                }
+            }) { Text(if (sending) "Envoi…" else "Envoyer", color = Color.White) }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss, enabled = !sending) { Text("Annuler", color = Xyd.Muted) } },
+    )
+}

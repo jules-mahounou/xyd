@@ -74,6 +74,11 @@ object Repo {
         _wifiOnly.value = prefs.getBoolean("wifi_only", true)
         _deleteWatched.value = prefs.getBoolean("delete_watched", false)
         runCatching { if (catalogFile.exists()) _catalog.value = Parse.catalog(catalogFile.readText()) }
+        runCatching {
+            val o = JSONObject(prefs.getString("known_eps", "{}")!!)
+            _knownEps.value = o.keys().asSequence().associateWith { k -> o.getJSONArray(k).let { a -> (0 until a.length()).map(a::getString).toSet() } }
+        }
+        trackEpisodes()
         runCatching { if (categoriesFile.exists()) _categories.value = Parse.categories(categoriesFile.readText()) }
         Downloads.init(ctx)
     }
@@ -132,6 +137,7 @@ object Repo {
                 _session.value?.let { s -> runCatching { accountStatus.value = Supabase.myStatus(s.userId) } }
                 val json = Supabase.fetchCatalog()
                 _catalog.value = Parse.catalog(json)
+                trackEpisodes()
                 error.value = null
                 withContext(Dispatchers.IO) { catalogFile.writeText(json) }
                 // Catégories : facultatives (table absente = simplement pas de rangées personnalisées).
@@ -233,6 +239,7 @@ object Repo {
         catalog: List<Title>,
         prog: Map<String, Progress>,
         hidden: Map<String, Long> = emptyMap(),
+        newEps: Set<String> = emptySet(),
     ): List<Pair<Playable, Progress>> =
         catalog.mapNotNull { t ->
             val items = if (t.isFilm) listOf(Playable(t, null, null))
@@ -240,7 +247,8 @@ object Repo {
             val last = items.mapNotNull { p -> prog[p.mediaId]?.let { p to it } }
                 .filter { it.second.finished || it.second.positionMs > 5_000 }
                 .maxByOrNull { it.second.updatedAt } ?: return@mapNotNull null
-            if ((hidden[t.id] ?: 0L) >= last.second.updatedAt) return@mapNotNull null
+            val hasNew = items.any { it.mediaId in newEps }
+            if ((hidden[t.id] ?: 0L) >= last.second.updatedAt && !hasNew) return@mapNotNull null
             if (!last.second.finished) return@mapNotNull last
             val n = next(last.first) ?: return@mapNotNull null
             if (prog[n.mediaId]?.finished == true) return@mapNotNull null
@@ -271,6 +279,53 @@ object Repo {
         _progress.value = _progress.value + (mediaId to p)
         synchronized(dirty) { dirty += mediaId }
         persistProgress()
+        seenEpisode(mediaId)
+    }
+
+    // ---------- Nouveaux épisodes ----------
+    // Pour chaque série commencée, on retient les épisodes qui existaient déjà ; tout épisode ajouté ensuite
+    // est « nouveau » jusqu'à ce que l'utilisateur le lance.
+
+    private val _knownEps = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    private val _newEps = MutableStateFlow<Set<String>>(emptySet())
+    /** Ids des épisodes ajoutés depuis que l'utilisateur a commencé la série. */
+    val newEpisodes: StateFlow<Set<String>> = _newEps
+
+    private fun saveKnown() {
+        val o = JSONObject()
+        _knownEps.value.forEach { (k, v) -> o.put(k, JSONArray(v.toList())) }
+        prefs.edit().putString("known_eps", o.toString()).apply()
+    }
+
+    private fun trackEpisodes() {
+        val cat = _catalog.value
+        if (cat.isEmpty()) return
+        val prog = _progress.value
+        val known = _knownEps.value.toMutableMap()
+        var changed = false
+        val fresh = mutableSetOf<String>()
+        for (t in cat) {
+            if (t.isFilm) continue
+            val ids = t.seasons.flatMap { s -> s.episodes.map { it.id } }
+            val k = known[t.id]
+            if (k == null) {
+                if (ids.any { prog.containsKey(it) }) { known[t.id] = ids.toSet(); changed = true }
+            } else {
+                fresh += ids.filter { it !in k && !prog.containsKey(it) }
+            }
+        }
+        if (changed) { _knownEps.value = known; saveKnown() }
+        _newEps.value = fresh
+    }
+
+    private fun seenEpisode(mediaId: String) {
+        val t = _catalog.value.firstOrNull { t -> !t.isFilm && t.seasons.any { s -> s.episodes.any { it.id == mediaId } } } ?: return
+        val k = _knownEps.value[t.id]
+        if (k == null || mediaId !in k) {
+            _knownEps.value = _knownEps.value + (t.id to ((k ?: t.seasons.flatMap { s -> s.episodes.map { it.id } }.toSet()) + mediaId))
+            saveKnown()
+        }
+        if (mediaId in _newEps.value) _newEps.value = _newEps.value - mediaId
     }
 
     private fun persistProgress() {
@@ -321,6 +376,7 @@ object Repo {
             }
         }
         _progress.value = merged
+        trackEpisodes()
         persistProgress()
     }
 

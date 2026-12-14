@@ -466,7 +466,11 @@ private fun EpisodeRow(p: Playable, d: DownloadItem?, watched: Float, onPlay: (S
     ) {
         Text("${e.number}", color = Xyd.Muted, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(32.dp))
         Column(Modifier.weight(1f)) {
-            Text(e.name.ifBlank { "Épisode ${e.number}" }, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val isNew = e.id in Repo.newEpisodes.collectAsStateWithLifecycle().value
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(e.name.ifBlank { "Épisode ${e.number}" }, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (isNew) { Spacer(Modifier.width(8.dp)); NewBadge("Nouveau") }
+            }
             val sub = when (d?.status) {
                 DlStatus.RUNNING -> "${(d!!.fraction * 100).toInt()} % · ${fmtSize(d.downloaded)} / ${fmtSize(d.sizeBytes)}"
                 DlStatus.QUEUED -> "En attente"
@@ -771,7 +775,7 @@ fun RequestSheet(onDismiss: () -> Unit) {
 
             Label("Type")
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RequestKind.entries.forEach { k ->
+                RequestKind.entries.filter { it != RequestKind.VIDEO }.forEach { k ->
                     FilterChip(
                         selected = kind == k, onClick = { kind = k; sent = false }, label = { Text(k.chip) },
                         colors = FilterChipDefaults.filterChipColors(

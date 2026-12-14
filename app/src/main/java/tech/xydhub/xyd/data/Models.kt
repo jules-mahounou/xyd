@@ -142,6 +142,8 @@ enum class RequestKind(val key: String, val label: String, val chip: String, val
     FEEDBACK("feedback", "Avis", "Avis", "Ton avis sur le design, le fonctionnement, ce qui te plaît ou pas…"),
     BUG("bug", "Problème", "Problème", "Décris le problème : ce que tu faisais, ce qui s'est passé…"),
     OTHER("other", "Autre", "Autre", "Ta demande, ta question, ton idée…"),
+    /** Envoyé depuis le lecteur (« Signaler la vidéo »), pas proposé dans le formulaire de l'accueil. */
+    VIDEO("video", "Vidéo signalée", "Vidéo", ""),
     ;
     companion object { fun of(key: String) = entries.firstOrNull { it.key == key } ?: OTHER }
 }

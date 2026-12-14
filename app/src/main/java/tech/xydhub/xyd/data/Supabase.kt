@@ -250,6 +250,14 @@ object Supabase {
         authedOk("/rest/v1/user_requests", "POST", body, mapOf("Prefer" to "return=minimal"))
     }
 
+    /** Signalement d'une vidéo depuis le lecteur (arrive dans les requêtes de l'admin, type « Vidéo »). */
+    suspend fun reportVideo(mediaId: String, message: String, positionMs: Long) {
+        val body = JSONObject().put("kind", "video").put("message", message.trim().take(2000))
+            .put("media_id", mediaId).put("position_ms", positionMs)
+            .put("app_version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})").toString()
+        authedOk("/rest/v1/user_requests", "POST", body, mapOf("Prefer" to "return=minimal"))
+    }
+
     /** Requêtes du compte connecté (filtre explicite : un admin voit toutes les lignes via RLS). */
     suspend fun myRequests(userId: String): List<UserRequest> = Parse.requests(
         authedOk("/rest/v1/user_requests?select=id,kind,message,status,reply,created_at&user_id=eq.$userId&order=created_at.desc&limit=30")

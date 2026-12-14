@@ -12,6 +12,7 @@ object XIcons {
         .addPath(addPathNodes(path), fill = SolidColor(Color.White))
         .build()
 
+    val Flag by lazy { icon("flag", "M14.4 6L14 4H5v17h2v-7h5.6l.4 2h7V6z") }
     val Pause by lazy { icon("pause", "M6 19h4V5H6v14zm8-14v14h4V5h-4z") }
     val Download by lazy { icon("download", "M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z") }
     val SkipNext by lazy { icon("next", "M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z") }

@@ -165,8 +165,9 @@ fun HomeScreen(onPlay: (String) -> Unit) {
         if (catFilter != null) emptyList()
         else allRows.map { (c, l) -> c to l.filter(keep) }.filter { it.second.isNotEmpty() }
     }
-    val resume = remember(catalog, progress, hidden, filter, catTitles) {
-        Repo.continueWatching(catalog, progress, hidden)
+    val newEps by Repo.newEpisodes.collectAsStateWithLifecycle()
+    val resume = remember(catalog, progress, hidden, filter, catTitles, newEps) {
+        Repo.continueWatching(catalog, progress, hidden, newEps)
             .filter { (p, _) -> if (catTitles != null) catTitles.any { it.id == p.title.id } else keep(p.title) }
     }
     // À la une : titres marqués dans l'admin, sinon les 3 plus récents.
@@ -294,6 +295,7 @@ fun HomeScreen(onPlay: (String) -> Unit) {
                         items(resume, key = { it.first.mediaId }) { (p, prog) ->
                             ResumeCard(
                                 p, prog, downloads[p.mediaId],
+                                newCount = p.title.seasons.sumOf { s -> s.episodes.count { it.id in newEps } },
                                 onClick = { if (Downloads.isReady(p.mediaId)) onPlay(p.mediaId) else sheet = p.title.id },
                                 onMenu = { resumeMenu = p.mediaId },
                             )
@@ -818,7 +820,7 @@ private fun RankedRow(titles: List<Title>, numberPosition: String = "bottom-star
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ResumeCard(p: Playable, prog: Progress, d: DownloadItem?, onClick: () -> Unit, onMenu: () -> Unit) {
+private fun ResumeCard(p: Playable, prog: Progress, d: DownloadItem?, newCount: Int = 0, onClick: () -> Unit, onMenu: () -> Unit) {
     Column(Modifier.width(260.dp).combinedClickable(onClick = onClick, onLongClick = onMenu)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp))) {
             RemoteImage(p.title.backdrop ?: p.title.poster, Modifier.fillMaxSize())
@@ -832,6 +834,7 @@ private fun ResumeCard(p: Playable, prog: Progress, d: DownloadItem?, onClick: (
             if (prog.positionMs > 0) {
                 SurgeBar(prog.fraction, moving = false, modifier = Modifier.align(Alignment.BottomCenter), height = 3.dp)
             }
+            if (newCount > 0) NewBadge(if (newCount == 1) "Nouvel épisode" else "$newCount nouveaux épisodes", Modifier.align(Alignment.TopStart).padding(8.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(top = 6.dp)) {
@@ -848,6 +851,15 @@ private fun ResumeCard(p: Playable, prog: Progress, d: DownloadItem?, onClick: (
             }
         }
     }
+}
+
+/** Pastille bleue « Nouvel épisode ». */
+@Composable
+fun NewBadge(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text, modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFF2F5BFF)).padding(horizontal = 7.dp, vertical = 3.dp),
+        color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+    )
 }
 
 /** Menu d'un élément de « Continuer à regarder » (appui long ou ⋮). */
