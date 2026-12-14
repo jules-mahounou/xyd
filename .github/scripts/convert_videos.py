@@ -46,8 +46,25 @@ def rest(method, path, body=None, prefer=None):
     return json.loads(raw) if raw else None
 
 
+TITLE_FILTER = os.environ.get("TITLE_FILTER", "").strip()
+CHECK_CODEC = os.environ.get("CHECK_CODEC") == "1"
+
+
 def todo():
     """Toutes les vidéos de cette part (le vrai format est lu dans le fichier, pas dans l'extension)."""
+    if TITLE_FILTER:
+        q = urllib.parse.quote(f"*{TITLE_FILTER}*", safe="*")
+        titles = rest("GET", f"titles?select=id,kind,name&name=ilike.{q}")
+        print("Titres : " + (", ".join(t["name"] for t in titles) or "aucun"))
+        rows = [dict(r, table="titles") for r in rest("GET", "titles?select=id,video_key,storage_id,size_bytes,duration_s&video_key=not.is.null&id=in.("
+                + ",".join(t["id"] for t in titles if t["kind"] == "film") + ")")] if any(t["kind"] == "film" for t in titles) else []
+        series = [t["id"] for t in titles if t["kind"] != "film"]
+        if series:
+            seasons = rest("GET", f"seasons?select=id&title_id=in.({','.join(series)})")
+            if seasons:
+                rows += [dict(r, table="episodes") for r in rest("GET", "episodes?select=id,video_key,storage_id,size_bytes,duration_s&video_key=not.is.null&order=id&season_id=in.("
+                         + ",".join(x["id"] for x in seasons) + ")")]
+        return [r for r in rows if zlib.crc32(r["id"].encode()) % SHARDS == SHARD]
     rows = []
     for table, extra in (("titles", "&kind=eq.film"), ("episodes", "")):
         for from_ in range(0, 100000, 1000):
@@ -137,6 +154,14 @@ def inspect(r):
     head = c.get_object(Bucket=bucket, Key=r["video_key"], Range="bytes=0-511")["Body"].read()
     kind = sniff(head)
     if kind in ("mp4", "mkv"):
+        if CHECK_CODEC:
+            url = c.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": r["video_key"]}, ExpiresIn=900)
+            v, a, _ = probe(url)
+            why = undecodable(v)
+            desc = f"{kind} · {v['codec_name'] if v else '—'} {v.get('profile', '') if v else ''} {v.get('pix_fmt', '') if v else ''} {v.get('width')}x{v.get('height')}" if v else kind
+            if why:
+                return f"convertir: {why}", desc
+            return "ok", desc
         return "ok", kind
     if kind == "inconnu":
         return "inconnu (non touché)", kind
@@ -152,11 +177,27 @@ def probe(path):
     return v, a, float(j["format"].get("duration") or 0)
 
 
+def undecodable(v):
+    """Raison pour laquelle beaucoup de téléphones ne savent pas décoder cette image, ou None."""
+    if not v:
+        return "aucune piste vidéo"
+    codec, pix, prof = v.get("codec_name"), v.get("pix_fmt") or "", (v.get("profile") or "").lower()
+    if codec == "h264":
+        if pix not in ("yuv420p", "yuvj420p") or "10" in prof or "4:2:2" in prof or "4:4:4" in prof:
+            return f"h264 {prof or pix} (10 bits / non standard)"
+        if (v.get("width") or 0) > 1920 or (v.get("height") or 0) > 1088:
+            return f"h264 trop grand {v.get('width')}x{v.get('height')}"
+        return None
+    if codec == "hevc":
+        return f"hevc 10 bits" if ("10" in pix or "main 10" in prof) else None
+    return f"codec {codec}"
+
+
 def convert(src, dst):
     v, a, dur = probe(src)
     if not v:
         raise RuntimeError("aucune piste vidéo")
-    copy_v = (v["codec_name"] == "h264" and v.get("pix_fmt") in ("yuv420p", "yuvj420p")) or v["codec_name"] == "hevc"
+    copy_v = undecodable(v) is None and v["codec_name"] in ("h264", "hevc")
     copy_a = a is not None and a["codec_name"] in ("aac", "mp3")
     cmd = ["ffmpeg", "-y", "-v", "error", "-fflags", "+genpts", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
            "-sn", "-dn", "-map_metadata", "-1"]
@@ -188,7 +229,7 @@ def main():
             verdict, kind = inspect(r)
         except Exception as e:
             verdict, kind = "erreur de lecture", f"{type(e).__name__}: {e}"[:300]
-        print(f"  [{verdict}] {r['video_key']}" + (f" — {kind}" if verdict.startswith("erreur") else ""))
+        print(f"  [{verdict}] {r['video_key']}" + (f" — {kind}" if verdict.startswith("erreur") or CHECK_CODEC else ""))
         if verdict.startswith("convertir"):
             items.append(r)
     if skipped:
