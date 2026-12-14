@@ -12,6 +12,7 @@
 //  - { action: "setup-cors", storage_id, origins, key_id?, app_key? }
 //      -> pose la règle CORS qui autorise l'envoi depuis l'admin (B2 : API native ; S3 : PutBucketCors)
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { AwsClient } from "npm:aws4fetch@1.0.20";
 import { backend, forget, objectUrl, presign, presignPart, removeObject } from "../_shared/storage.ts";
 import { crypto as stdCrypto } from "jsr:@std/crypto@1";
 
@@ -183,7 +184,7 @@ Deno.serve(async (req) => {
     if (body.action === "setup-cors") {
       if (!validId(body.storage_id)) return json({ error: "storage_id invalide" }, 400);
       const origins = (Array.isArray(body.origins) ? body.origins : [])
-        .filter((o): o is string => typeof o === "string" && /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(o));
+        .filter((o): o is string => typeof o === "string" && /^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(o));
       if (!origins.length) return json({ error: "Origine invalide" }, 400);
       const service = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
       const { data: rows } = await supabase.from("storage_backends").select("provider, bucket").eq("id", body.storage_id).single();
@@ -201,7 +202,15 @@ Deno.serve(async (req) => {
         const appKey = typeof body.app_key === "string" && body.app_key ? body.app_key : c.secret_key;
         return json(await b2Cors(keyId, appKey, rows.bucket ?? c.bucket, origins));
       }
-      return json(await s3Cors(await backend(body.storage_id), origins));
+      // R2/S3 : les clés enregistrées ne peuvent souvent que lire/écrire des fichiers.
+      // Clé admin optionnelle (R2 « Admin Read & Write »), utilisée une seule fois et jamais enregistrée.
+      const b = await backend(body.storage_id);
+      if (typeof body.key_id === "string" && body.key_id && typeof body.app_key === "string" && body.app_key) {
+        const full = await service.from("storage_backends").select("region").eq("id", body.storage_id).single();
+        b.client = new AwsClient({ accessKeyId: body.key_id, secretAccessKey: body.app_key, service: "s3", region: full.data?.region || "auto" });
+        return json(await s3Cors({ client: b.client, base: b.base }, origins));
+      }
+      return json(await s3Cors(b, origins));
     }
 
     return json({ error: "Action inconnue" }, 400);
@@ -268,6 +277,9 @@ async function s3Cors(b: { client: { fetch: (u: URL, init: RequestInit) => Promi
     body: bytes,
     headers: { "Content-MD5": md5, "Content-Type": "application/xml" },
   });
+  if (r.status === 401 || r.status === 403) {
+    return { ok: false, need_master_key: true, error: "Ces clés ne peuvent pas modifier le bucket. Il faut une clé admin, une seule fois." };
+  }
   if (!r.ok) return { ok: false, error: `Le fournisseur a refusé la règle CORS (HTTP ${r.status}) : ${(await r.text()).slice(0, 200)}` };
   return { ok: true };
 }

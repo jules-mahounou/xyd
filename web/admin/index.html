@@ -1950,9 +1950,15 @@ function storageCard() {
       try {
         let r = await r2({ action: "setup-cors", storage_id: x.id, origins });
         if (!r.ok && r.need_master_key) {
-          const k = await uiForm({
+          const isB2 = x.provider === "b2";
+          const k = await uiForm(isB2 ? {
             title: "Clé maître B2", text: "Cette clé ne peut pas modifier le bucket. Clé maître B2 : utilisée une seule fois, jamais enregistrée.", ok: "Configurer",
             fields: [{ key: "kid", label: "keyID" }, { key: "ak", label: "applicationKey", type: "password" }],
+          } : {
+            title: "Clé admin R2",
+            text: "Les clés de ce stockage ne peuvent que lire/écrire des fichiers. Dans Cloudflare → R2 → « Manage API tokens » → « Create API token », choisis la permission « Admin Read & Write » (tous les buckets), puis colle ici l'Access Key ID et la Secret Access Key. Utilisée une seule fois, jamais enregistrée : tu peux supprimer ce jeton juste après.",
+            ok: "Configurer",
+            fields: [{ key: "kid", label: "Access Key ID" }, { key: "ak", label: "Secret Access Key", type: "password" }],
           });
           if (k?.kid && k?.ak) r = await r2({ action: "setup-cors", storage_id: x.id, origins, key_id: k.kid.trim(), app_key: k.ak.trim() });
         }
