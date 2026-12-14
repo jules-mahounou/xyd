@@ -31,7 +31,8 @@ object Mirrors {
     fun list(ctx: Context): List<String> {
         val cached = ctx.getSharedPreferences("xyd", Context.MODE_PRIVATE).getString(KEY, null)
         val urls = cached?.let { runCatching { order(JSONArray(it)) }.getOrNull() }.orEmpty()
-        return (urls + builtIn).map { it.trimEnd('/') }.distinct()
+        // Domaine intégré seulement si l'admin n'a fourni aucune liste : un serveur désactivé dans l'admin n'est plus interrogé.
+        return urls.ifEmpty { listOf(builtIn) }.map { it.trimEnd('/') }.distinct()
     }
 
     /** Met la liste à jour depuis Supabase (silencieux si injoignable : on garde le cache). */
@@ -87,6 +88,8 @@ object Mirrors {
     private fun parse(o: JSONObject, base: String): AppVersion {
         var apk = o.optString("apk_url")
         if (!apk.startsWith("http")) apk = "$base/${apk.trimStart('/').ifBlank { "xyd.apk" }}"
+        // Un domaine ne peut proposer qu'un APK hébergé chez lui.
+        if (runCatching { URL(apk).host != URL(base).host }.getOrDefault(true)) apk = "$base/xyd.apk"
         return AppVersion(
             versionCode = o.getInt("version_code"),
             versionName = o.optString("version_name"),
@@ -105,7 +108,8 @@ object Mirrors {
      * Les APK de cette version sont listés dans l'ordre d'essai (domaines dans l'ordre, puis Supabase).
      */
     suspend fun best(ctx: Context, feed: String, fromSupabase: AppVersion?): AppVersion? = withContext(Dispatchers.IO) {
-        val fromMirrors = feeds(ctx, feed)
+        // Supabase fait foi : un domaine ne peut pas annoncer une version plus récente que celle publiée.
+        val fromMirrors = feeds(ctx, feed).filter { fromSupabase == null || it.second.versionCode <= fromSupabase.versionCode }
         val all = fromMirrors.map { it.second } + listOfNotNull(fromSupabase)
         val top = all.maxByOrNull { it.versionCode } ?: return@withContext null
         val same = all.filter { it.versionCode == top.versionCode }

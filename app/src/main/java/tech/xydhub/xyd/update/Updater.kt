@@ -44,6 +44,7 @@ object Updater {
         for (u in urls.distinct()) {
             try {
                 fetch(ctx, u)
+                verify(ctx)
                 state.value = State.Ready
                 install(ctx)
                 return
@@ -89,6 +90,36 @@ object Updater {
                 out.delete()
                 if (!tmp.renameTo(out)) throw IOException("Écriture impossible")
             }
+        }
+    }
+
+    /**
+     * Refuse tout APK qui n'est pas xyd signé avec la même clé que l'app installée
+     * (domaine expiré racheté, serveur piraté…) : il est effacé et le domaine suivant est essayé.
+     */
+    @Suppress("DEPRECATION")
+    private fun verify(ctx: Context) {
+        val f = apkFile(ctx)
+        val pm = ctx.packageManager
+        fun sigs(info: android.content.pm.PackageInfo?): Set<String> {
+            if (info == null) return emptySet()
+            val raw = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                val si = info.signingInfo ?: return emptySet()
+                if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+            } else info.signatures
+            return raw.orEmpty().map { java.security.MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { b -> "%02x".format(b) } }.toSet()
+        }
+        val flag = if (android.os.Build.VERSION.SDK_INT >= 28) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES else android.content.pm.PackageManager.GET_SIGNATURES
+        val apk = pm.getPackageArchiveInfo(f.path, flag)
+        if (apk != null && android.os.Build.VERSION.SDK_INT < 28) {
+            apk.applicationInfo?.sourceDir = f.path; apk.applicationInfo?.publicSourceDir = f.path
+        }
+        val mine = sigs(pm.getPackageInfo(ctx.packageName, flag))
+        val theirs = sigs(apk)
+        val ok = apk != null && apk.packageName == ctx.packageName && mine.isNotEmpty() && theirs.isNotEmpty() && theirs.any { it in mine }
+        if (!ok) {
+            f.delete()
+            throw IOException("Fichier refusé : ce n'est pas une mise à jour officielle de xyd")
         }
     }
 

@@ -17,11 +17,11 @@ Variables : SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (liste des serveurs), FTP_HO
 import ftplib, io, json, os, posixpath, sys, time, urllib.request
 
 
-def rest(path, body=None):
+def rest(path, body=None, method="POST"):
     url, key = os.environ.get("SUPABASE_URL", "").rstrip("/"), os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
     if not url or not key:
         return None
-    req = urllib.request.Request(f"{url}/rest/v1/{path}", method="POST", data=json.dumps(body or {}).encode())
+    req = urllib.request.Request(f"{url}/rest/v1/{path}", method=method, data=None if method == "GET" else json.dumps(body or {}).encode())
     req.add_header("apikey", key)
     if key.startswith("eyJ"):
         req.add_header("Authorization", f"Bearer {key}")
@@ -38,6 +38,14 @@ def servers():
     except Exception as e:
         print(f"::warning::Liste des serveurs illisible ({e}) : serveur des secrets GitHub seulement.")
     host = os.environ.get("FTP_HOST", "")
+    try:  # désactivé dans l'admin (même hôte FTP ou même domaine public) → on ne déploie plus dessus
+        allrows = rest("deploy_servers?select=host,public_url,active", method="GET") or []
+        pub = os.environ.get("FTP_PUBLIC_URL", "https://xydhub.tech").split("://")[-1].strip("/")
+        if any(not r["active"] and (r["host"].lower() == host.lower() or (r["public_url"] or "").split("://")[-1].strip("/") == pub) for r in allrows):
+            print("Serveur des secrets GitHub désactivé dans l'admin : ignoré.")
+            host = ""
+    except Exception:
+        pass
     if host and not any(s["host"].lower() == host.lower() for s in out):
         out.insert(0, {"id": None, "name": "xydhub.tech (secrets GitHub)", "host": host, "port": 21,
                        "username": os.environ.get("FTP_USER", ""), "password": os.environ.get("FTP_PASSWORD", ""),
