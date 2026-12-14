@@ -1,6 +1,8 @@
 package tech.xydhub.xyd
 
+import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -22,6 +24,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import tech.xydhub.xyd.data.Repo
 import tech.xydhub.xyd.download.Downloads
+import tech.xydhub.xyd.player.Pip
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import tech.xydhub.xyd.ui.HomeScreen
 import tech.xydhub.xyd.ui.Images
 import tech.xydhub.xyd.ui.PlayerScreen
@@ -44,25 +48,45 @@ class MainActivity : ComponentActivity() {
         setContent {
             XydTheme {
                 var playing by rememberSaveable { mutableStateOf<String?>(null) }
+                // Lecteur réduit en mini-fenêtre flottante au-dessus de l'accueil.
+                var mini by rememberSaveable { mutableStateOf(false) }
+                val inPip by Pip.active.collectAsStateWithLifecycle()
                 // Surface : couleur de texte par défaut = blanc partout (sinon noir sur noir hors des sheets).
                 Surface(Modifier.fillMaxSize(), color = Xyd.Black, contentColor = Xyd.Text) {
                 Box(Modifier.fillMaxSize()) {
                     val current = playing
-                    if (current == null) {
-                        HomeScreen(onPlay = { playing = it })
-                    } else {
-                        BackHandler { playing = null }
+                    // L'accueil reste dessous pendant la mini-fenêtre (mais pas dans la fenêtre Android).
+                    if (current == null || (mini && !inPip)) {
+                        HomeScreen(onPlay = { playing = it; mini = false })
+                    }
+                    // Le lecteur garde la même place dans l'arbre : il continue de jouer en passant en mini-fenêtre.
+                    if (current != null) {
+                        BackHandler(enabled = !mini) { mini = true }
                         PlayerScreen(
                             mediaId = current,
-                            onPlay = { playing = it },
-                            onClose = { playing = null },
+                            mini = mini,
+                            onPlay = { playing = it; mini = false },
+                            onMinimize = { mini = true },
+                            onExpand = { mini = false },
+                            onClose = { playing = null; mini = false },
                         )
                     }
-                    UpdateGate()
+                    if (!inPip) UpdateGate()
                 }
                 }
             }
         }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Android 12+ entre seul en fenêtre (setAutoEnterEnabled) ; avant, on le fait ici.
+        if (Build.VERSION.SDK_INT < 31) Pip.enter(this)
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        Pip.active.value = isInPictureInPictureMode
     }
 
     override fun onStart() {

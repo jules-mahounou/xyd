@@ -98,9 +98,22 @@ import tech.xydhub.xyd.player.Players
 import androidx.compose.foundation.verticalScroll
 import tech.xydhub.xyd.data.Supabase
 import kotlinx.coroutines.launch
+import tech.xydhub.xyd.player.Pip
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.material.icons.filled.Close
 
 @Composable
-fun PlayerScreen(mediaId: String, onPlay: (String) -> Unit, onClose: () -> Unit) {
+fun PlayerScreen(
+    mediaId: String,
+    onPlay: (String) -> Unit,
+    onClose: () -> Unit,
+    mini: Boolean = false,
+    onMinimize: () -> Unit = onClose,
+    onExpand: () -> Unit = {},
+) {
     val ctx = LocalContext.current
     val act = ctx as Activity
     val view = LocalView.current
@@ -110,9 +123,11 @@ fun PlayerScreen(mediaId: String, onPlay: (String) -> Unit, onClose: () -> Unit)
     val playable = remember(mediaId, catalog) { Repo.playable(mediaId) }
     val next = remember(playable) { playable?.let { Repo.next(it) } }
     val download = rememberDownloader()
+    val inPip by Pip.active.collectAsStateWithLifecycle()
 
     // ---- Orientation choisie par l'utilisateur
-    LaunchedEffect(mode) {
+    LaunchedEffect(mode, mini) {
+        if (mini) return@LaunchedEffect // mini-fenêtre : l'accueil impose le portrait
         act.requestedOrientation = when (mode) {
             OrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
             OrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -121,10 +136,10 @@ fun PlayerScreen(mediaId: String, onPlay: (String) -> Unit, onClose: () -> Unit)
     }
 
     // ---- Plein écran immersif en paysage
-    DisposableEffect(landscape) {
+    DisposableEffect(landscape, mini) {
         val c = WindowCompat.getInsetsController(act.window, view)
         c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (landscape) c.hide(WindowInsetsCompat.Type.systemBars()) else c.show(WindowInsetsCompat.Type.systemBars())
+        if (landscape && !mini) c.hide(WindowInsetsCompat.Type.systemBars()) else c.show(WindowInsetsCompat.Type.systemBars())
         onDispose { c.show(WindowInsetsCompat.Type.systemBars()) }
     }
 
@@ -150,6 +165,8 @@ fun PlayerScreen(mediaId: String, onPlay: (String) -> Unit, onClose: () -> Unit)
         val l = object : Player.Listener {
             override fun onIsPlayingChanged(p: Boolean) {
                 isPlaying = p
+                Pip.playing = p
+                Pip.update(act)
                 view.keepScreenOn = p
                 if (!p) save()
             }
@@ -162,7 +179,11 @@ fun PlayerScreen(mediaId: String, onPlay: (String) -> Unit, onClose: () -> Unit)
                 }
             }
             override fun onVideoSizeChanged(v: VideoSize) {
-                if (v.width > 0 && v.height > 0) aspect = v.width * v.pixelWidthHeightRatio / v.height
+                if (v.width > 0 && v.height > 0) {
+                    aspect = v.width * v.pixelWidthHeightRatio / v.height
+                    Pip.aspect = aspect
+                    Pip.update(act)
+                }
             }
             override fun onPlayerError(e: PlaybackException) {
                 error = when (e.errorCode) {
@@ -179,7 +200,19 @@ fun PlayerScreen(mediaId: String, onPlay: (String) -> Unit, onClose: () -> Unit)
             }
         }
         player.addListener(l)
+        // Bouton Pause / Lecture de la fenêtre Android.
+        val pipReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context?, i: android.content.Intent?) {
+                if (player.isPlaying) player.pause() else player.play()
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            ctx, pipReceiver, android.content.IntentFilter(Pip.ACTION_TOGGLE), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         onDispose {
+            runCatching { ctx.unregisterReceiver(pipReceiver) }
+            Pip.playing = false
+            Pip.update(act)
             save()
             player.currentMediaItem?.mediaId?.let { Downloads.cleanupWatched(it) }
             Repo.syncProgressLater()
@@ -264,7 +297,10 @@ fun PlayerScreen(mediaId: String, onPlay: (String) -> Unit, onClose: () -> Unit)
         brightness = b.coerceIn(0.02f, 1f)
         act.window.attributes = act.window.attributes.apply { screenBrightness = brightness }
     }
-    // La luminosité forcée ne vaut que pour le lecteur.
+    // La luminosité forcée ne vaut que pour le lecteur plein écran.
+    LaunchedEffect(mini) {
+        if (mini) act.window.attributes = act.window.attributes.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+    }
     DisposableEffect(Unit) {
         onDispose {
             act.window.attributes = act.window.attributes.apply {
@@ -531,7 +567,7 @@ fun PlayerScreen(mediaId: String, onPlay: (String) -> Unit, onClose: () -> Unit)
                     playable = playable, landscape = landscape, isPlaying = isPlaying,
                     position = position, duration = duration, hasNext = next != null, error = error, mode = mode,
                     speed = speed, zoom = zoom,
-                    onBack = onClose,
+                    onBack = onMinimize,
                     onReport = { player.pause(); reporting = true },
                     onToggle = { if (player.isPlaying) player.pause() else { if (ended) player.seekTo(0); ended = false; player.play() }; poke() },
                     onSeek = { player.seekTo(it); position = it; poke() },
@@ -560,7 +596,17 @@ fun PlayerScreen(mediaId: String, onPlay: (String) -> Unit, onClose: () -> Unit)
         ReportDialog(playable, player.currentPosition, error) { reporting = false }
     }
 
-    if (landscape) {
+    if (inPip) {
+        // Fenêtre Android : la vidéo seule.
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            AndroidView(
+                factory = { SurfaceView(it).also { sv -> player.setVideoSurfaceView(sv) } },
+                modifier = Modifier.fillMaxSize().aspectRatio(aspect.coerceIn(0.3f, 4f), matchHeightConstraintsFirst = aspect < 1f),
+            )
+        }
+    } else if (mini) {
+        MiniPlayer(player, aspect, isPlaying, state == Player.STATE_BUFFERING, onExpand = onExpand, onClose = onClose)
+    } else if (landscape) {
         videoBox(Modifier.fillMaxSize())
     } else {
         Column(Modifier.fillMaxSize().background(Xyd.Black)) {
@@ -865,4 +911,101 @@ private fun ReportDialog(p: Playable, positionMs: Long, error: String?, onDismis
         },
         dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss, enabled = !sending) { Text("Annuler", color = Xyd.Muted) } },
     )
+}
+
+
+/**
+ * Mini-fenêtre flottante au-dessus de l'accueil : déplaçable au doigt, agrandie / réduite en pinçant
+ * ou par la poignée du coin. Un appui affiche Pause, Agrandir et Fermer ; un double appui agrandit.
+ */
+@Composable
+private fun MiniPlayer(
+    player: androidx.media3.exoplayer.ExoPlayer,
+    aspect: Float,
+    isPlaying: Boolean,
+    buffering: Boolean,
+    onExpand: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(10.dp)) {
+        val areaW = constraints.maxWidth.toFloat()
+        val areaH = constraints.maxHeight.toFloat()
+        val ratio = aspect.coerceIn(0.5f, 2.4f)
+        val minW = with(density) { 140.dp.toPx() }
+        val bottomGap = with(density) { 84.dp.toPx() } // au-dessus de la barre du bas
+        var w by androidx.compose.runtime.saveable.rememberSaveable { mutableFloatStateOf(with(density) { 230.dp.toPx() }) }
+        var x by androidx.compose.runtime.saveable.rememberSaveable { mutableFloatStateOf(Float.NaN) }
+        var y by androidx.compose.runtime.saveable.rememberSaveable { mutableFloatStateOf(Float.NaN) }
+        fun clamp() {
+            w = w.coerceIn(minW, areaW.coerceAtLeast(minW))
+            val h = w / ratio
+            x = x.coerceIn(0f, (areaW - w).coerceAtLeast(0f))
+            y = y.coerceIn(0f, (areaH - h).coerceAtLeast(0f))
+        }
+        if (x.isNaN() || y.isNaN()) { x = areaW - w; y = areaH - w / ratio - bottomGap; clamp() }
+        val h = w / ratio
+        var ctl by remember { mutableStateOf(false) }
+        LaunchedEffect(ctl, isPlaying) { if (ctl && isPlaying) { delay(3_000); ctl = false } }
+
+        Box(
+            Modifier
+                .offset { androidx.compose.ui.unit.IntOffset(x.roundToInt(), y.roundToInt()) }
+                .size(with(density) { w.toDp() }, with(density) { h.toDp() })
+                .shadow(16.dp, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.Black)
+                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(14.dp))
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val old = w
+                        w *= zoom
+                        clamp()
+                        // L'agrandissement se fait autour du centre de la fenêtre.
+                        x += pan.x - (w - old) / 2f
+                        y += pan.y - (w - old) / ratio / 2f
+                        clamp()
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { ctl = !ctl }, onDoubleTap = { onExpand() })
+                },
+        ) {
+            AndroidView(
+                factory = { android.view.TextureView(it).also { tv -> player.setVideoTextureView(tv) } },
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (buffering) CircularProgressIndicator(Modifier.align(Alignment.Center).size(26.dp), color = Xyd.Grey, strokeWidth = 2.dp)
+            AnimatedVisibility(ctl || !isPlaying, Modifier.matchParentSize(), enter = fadeIn(), exit = fadeOut()) {
+                Box(Modifier.fillMaxSize().background(Color(0x66000000))) {
+                    IconButton(onClick = onExpand, modifier = Modifier.align(Alignment.TopStart).size(40.dp)) {
+                        Icon(XIcons.Expand, "Agrandir", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd).size(40.dp)) {
+                        Icon(Icons.Filled.Close, "Fermer", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(
+                        onClick = { if (player.isPlaying) player.pause() else player.play(); ctl = true },
+                        modifier = Modifier.align(Alignment.Center).size(48.dp),
+                    ) {
+                        Icon(if (isPlaying) XIcons.Pause else Icons.Filled.PlayArrow, if (isPlaying) "Pause" else "Lecture", tint = Color.White, modifier = Modifier.size(30.dp))
+                    }
+                }
+            }
+            // Poignée du coin : glisser pour agrandir / réduire.
+            Box(
+                Modifier.align(Alignment.BottomEnd).size(28.dp)
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, drag ->
+                            change.consume()
+                            w += (drag.x + drag.y * ratio) / 2f
+                            clamp()
+                        }
+                    },
+                contentAlignment = Alignment.BottomEnd,
+            ) {
+                Box(Modifier.padding(5.dp).size(10.dp).border(width = 2.dp, color = Color(0xCCFFFFFF), shape = RoundedCornerShape(bottomEnd = 4.dp)))
+            }
+        }
+    }
 }
