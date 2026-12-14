@@ -149,6 +149,12 @@ object Supabase {
         }
     }.getOrNull()
 
+    /** Signale la version installée (vue par l'admin dans « Mises à jour »). Silencieux en cas d'échec. */
+    suspend fun reportVersion() = runCatching {
+        val body = JSONObject().put("p_code", BuildConfig.VERSION_CODE).put("p_name", BuildConfig.VERSION_NAME)
+        authedOk("/rest/v1/rpc/report_app_version", "POST", body.toString())
+    }
+
     suspend fun updateProfile(name: String?, avatar: String?, clearAvatar: Boolean = false): Person {
         val body = JSONObject().put("p_name", name ?: JSONObject.NULL).put("p_avatar", avatar ?: JSONObject.NULL).put("p_clear_avatar", clearAvatar)
         val o = JSONObject(authedOk("/rest/v1/rpc/update_my_profile", "POST", body.toString()))

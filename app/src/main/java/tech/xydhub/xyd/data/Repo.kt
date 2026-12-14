@@ -139,6 +139,7 @@ object Repo {
                 runCatching { _ads.value = Parse.announcements(Supabase.fetchAnnouncements()).associateBy { it.id } }
                 refreshEvents()
                 _session.value?.let { s -> Supabase.myProfile(s.userId)?.let { profile.value = it } }
+                if (_session.value != null && !versionReported) { versionReported = Supabase.reportVersion().isSuccess }
                 runCatching {
                     val cj = Supabase.fetchCategories()
                     _categories.value = Parse.categories(cj)
@@ -169,6 +170,8 @@ object Repo {
         if (old != null && old != p.avatar) Supabase.deleteAvatar(old)
         refreshEvents()
     }
+
+    private var versionReported = false
 
     suspend fun refreshEvents() {
         runCatching { events.value = Parse.events(Supabase.upcomingEvents()) }

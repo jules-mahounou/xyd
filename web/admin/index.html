@@ -868,7 +868,7 @@ function route() {
     case "nouveau": return renderEditor(newTitle(arg === "film" ? "film" : "serie"));
     case "annonces": return simplePage(page, adsCard());
     case "evenements": return simplePage(page, eventsCard());
-    case "versions": return simplePage(page, versionsCard());
+    case "versions": return simplePage(page, h("div", {}, versionsCard(), adoptionCard()));
     case "requetes": return simplePage(page, requestsCard());
     case "utilisateurs": return simplePage(page, usersCard());
     case "telechargements": return simplePage(page, downloadsCard());
@@ -2236,6 +2236,49 @@ function versionsCard() {
   };
   render();
   return card;
+}
+
+/** Qui a quelle version de l'app (envoyée au lancement depuis 2.1.77). */
+function adoptionCard() {
+  const latest = versions[0];
+  const top = latest?.version_code || 0;
+  const list = users.slice().sort((a, b) => (b.app_seen_at || "").localeCompare(a.app_seen_at || ""));
+  const state = (u) => !u.app_version_code ? "unknown" : u.app_version_code >= top ? "ok" : "late";
+  const LABEL = { ok: "à jour", late: "pas à jour", unknown: "inconnue" };
+  const COLOR = { ok: "var(--ok)", late: "var(--danger)", unknown: "var(--muted)" };
+  const n = { ok: 0, late: 0, unknown: 0 };
+  list.forEach((u) => n[state(u)]++);
+  const perVersion = {};
+  list.forEach((u) => { if (u.app_version_code) { const k = u.app_version_name || String(u.app_version_code); perVersion[k] = (perVersion[k] || 0) + 1; } });
+  let filter = "all";
+  const body = h("div");
+  const ago = (d) => {
+    if (!d) return "jamais vu";
+    const m = Math.round((Date.now() - new Date(d)) / 60000);
+    return m < 60 ? `il y a ${m} min` : m < 1440 ? `il y a ${Math.round(m / 60)} h` : `il y a ${Math.round(m / 1440)} j`;
+  };
+  const render = () => body.replaceChildren(...list.filter((u) => filter === "all" || state(u) === filter).map((u) =>
+    h("div", { class: "user" },
+      h("div", { class: "avatar" }, (u.name || u.email || "?")[0].toUpperCase()),
+      h("div", { class: "who" }, h("b", {}, u.name || "—"), h("small", {}, `${u.email} · vu ${ago(u.app_seen_at)}`)),
+      h("span", { style: { color: COLOR[state(u)], fontWeight: 600, whiteSpace: "nowrap" } },
+        u.app_version_code ? `v${u.app_version_name || u.app_version_code} · ${LABEL[state(u)]}` : LABEL.unknown),
+    )));
+  const chip = (key, label) => h("button", { class: "link", onclick: () => { filter = key; render(); } }, label);
+  render();
+  return h("div", { class: "card", style: { marginTop: "16px" } },
+    h("h3", {}, "Adoption des versions"),
+    h("p", { class: "muted" }, `Dernière version publiée : ${latest ? "v" + (latest.version_name || top) : "—"}. `
+      + "« Inconnue » = pas encore ouvert l'app depuis la 2.1.77 (les versions plus anciennes ne signalent rien)."),
+    h("div", { class: "kpis" },
+      h("div", {}, h("b", { style: { color: COLOR.ok } }, String(n.ok)), h("small", {}, " à jour")),
+      h("div", {}, h("b", { style: { color: COLOR.late } }, String(n.late)), h("small", {}, " pas à jour")),
+      h("div", {}, h("b", {}, String(n.unknown)), h("small", {}, " inconnue")),
+    ),
+    h("p", { class: "muted" }, Object.entries(perVersion).sort((a, b) => b[1] - a[1]).map(([v, c]) => `v${v} : ${c}`).join(" · ") || ""),
+    h("div", { class: "row", style: { gap: "4px", flexWrap: "wrap" } }, chip("all", "Tous"), chip("ok", "À jour"), chip("late", "Pas à jour"), chip("unknown", "Inconnue")),
+    body,
+  );
 }
 
 // ---------------------------------------------------------------- parrainages
