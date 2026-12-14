@@ -34,7 +34,11 @@ object Players {
     fun create(ctx: Context): ExoPlayer {
         val renderers = RenderersFactory { handler, video, audio, _, _ ->
             arrayOf(
-                MediaCodecVideoRenderer(ctx, MediaCodecSelector.DEFAULT, 5_000, handler, video, 50),
+                // Repli décodeur activé : si la puce vidéo refuse le format (ex. H.265), Android essaie son décodeur logiciel.
+                MediaCodecVideoRenderer(
+                    ctx, androidx.media3.exoplayer.mediacodec.DefaultMediaCodecAdapterFactory(ctx), MediaCodecSelector.DEFAULT,
+                    5_000, true, handler, video, 50,
+                ),
                 MediaCodecAudioRenderer(ctx, MediaCodecSelector.DEFAULT, handler, audio),
             )
         }

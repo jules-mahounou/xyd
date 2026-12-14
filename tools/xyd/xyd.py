@@ -215,7 +215,8 @@ def plan_convert(p, mode, quality=None):
             hw = ["-c:v", "h264_mediacodec", "-b:v", f"{kbps}k", "-pix_fmt", "yuv420p"] + scale
             return f"{quality} · encodage matériel ({kbps} kbit/s)", hw, a_args, sw
         return f"{quality} · encodage logiciel (CRF {crf})", sw, a_args, None
-    copy_v = (p["vcodec"] == "h264" and p["pix"] in ("yuv420p", "yuvj420p")) or p["vcodec"] == "hevc"
+    # H.265 n'est pas décodé par tous les téléphones : on le convertit en H.264, lu partout.
+    copy_v = p["vcodec"] == "h264" and p["pix"] in ("yuv420p", "yuvj420p")
     copy_a = p["acodec"] in ("aac", "mp3") or p["acodec"] is None
     a_args = ["-c:a", "copy"] if copy_a else ["-c:a", "aac", "-b:a", "128k", "-ac", "2"]
     if copy_v:

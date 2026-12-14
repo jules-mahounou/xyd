@@ -189,8 +189,9 @@ fun PlayerScreen(
                 error = when (e.errorCode) {
                     PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
                     PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
-                    PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ->
-                        "Format vidéo non supporté par ce téléphone."
+                    PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+                    PlaybackException.ERROR_CODE_DECODING_FAILED ->
+                        "Ce téléphone n'arrive pas à décoder l'image de cette vidéo. Signale-la avec le drapeau en haut : elle sera convertie."
                     PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ->
                         "Format de fichier non pris en charge. Mets l'app à jour."
                     PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ->

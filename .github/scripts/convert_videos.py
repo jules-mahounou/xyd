@@ -189,7 +189,8 @@ def undecodable(v):
             return f"h264 trop grand {v.get('width')}x{v.get('height')}"
         return None
     if codec == "hevc":
-        return f"hevc 10 bits" if ("10" in pix or "main 10" in prof) else None
+        # H.265 : lu par la plupart des téléphones récents, mais pas tous (décodage qui échoue) → H.264, lu partout.
+        return "hevc 10 bits" if ("10" in pix or "main 10" in prof) else "hevc → h264 (compatibilité)"
     return f"codec {codec}"
 
 
