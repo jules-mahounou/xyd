@@ -8,6 +8,10 @@ on:
         description: "Backblaze : effacer les anciennes versions cachées (fichiers déjà supprimés ou remplacés)"
         type: boolean
         default: false
+      fix_cors:
+        description: "Autoriser l'envoi depuis toutes les adresses de l'admin (xydhub.tech, chaque serveur, http et https) sur les stockages R2/S3"
+        type: boolean
+        default: false
 
 jobs:
   report:
@@ -21,6 +25,7 @@ jobs:
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       R2_BUCKET: ${{ vars.R2_BUCKET || secrets.R2_BUCKET }}
       PURGE_VERSIONS: ${{ inputs.purge_versions && '1' || '0' }}
+      FIX_CORS: ${{ inputs.fix_cors && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - run: pip install -q boto3

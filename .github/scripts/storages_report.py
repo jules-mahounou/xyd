@@ -12,6 +12,25 @@ import convert_videos as cv  # rest(), storage()
 ORIGIN = "https://xydhub.tech"
 
 
+def admin_origins():
+    """Toutes les adresses d'où l'admin peut être ouverte : xydhub.tech + chaque serveur, en https et http."""
+    hosts = {"xydhub.tech", "www.xydhub.tech"}
+    try:
+        for r in cv.rest("GET", "deploy_servers?select=public_url"):
+            h = (r.get("public_url") or "").split("://")[-1].strip("/").split("/")[0]
+            if h:
+                hosts |= {h} if h.startswith("www.") else {h, "www." + h}
+    except Exception:
+        pass
+    return sorted(f"{sch}://{h}" for h in hosts for sch in ("https", "http"))
+
+
+def fix_cors(c, bucket, origins):
+    c.put_bucket_cors(Bucket=bucket, CORSConfiguration={"CORSRules": [{
+        "AllowedOrigins": origins, "AllowedMethods": ["PUT", "GET", "HEAD"],
+        "AllowedHeaders": ["*"], "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 3600}]})
+
+
 def count_videos():
     n, size = Counter(), Counter()
     for table, extra in (("titles", "&kind=eq.film"), ("episodes", "")):
@@ -25,8 +44,9 @@ def count_videos():
     return n, size
 
 
-def cors_ok(client, bucket):
+def cors_ok(client, bucket, origin=ORIGIN):
     """Pré-vol CORS d'un PUT signé, comme le fait le navigateur de l'admin."""
+    ORIGIN = origin
     url = client.generate_presigned_url("put_object", Params={"Bucket": bucket, "Key": "__cors_test__"}, ExpiresIn=300)
     req = urllib.request.Request(url, method="OPTIONS")
     req.add_header("Origin", ORIGIN)
@@ -109,6 +129,9 @@ def main():
     n, size = count_videos()
     purge = os.environ.get("PURGE_VERSIONS") == "1"
     refs = referenced_keys() if purge else {}
+    fix = os.environ.get("FIX_CORS") == "1"
+    origins = admin_origins()
+    print("Adresses de l'admin vérifiées : " + ", ".join(origins) + "\n")
     print(f"{len(rows)} stockage(s), dans l'ordre de remplissage automatique :\n")
     for i, x in enumerate(rows, 1):
         free = (x["quota_bytes"] or 0) - (x["used_bytes"] or 0)
@@ -119,7 +142,14 @@ def main():
             c, bucket = cv.storage(None if x["is_env"] else x["id"])
             c.head_bucket(Bucket=bucket)
             keys = "OK"
-            cors = cors_ok(c, bucket)
+            if fix and x["provider"] != "b2":
+                try:
+                    fix_cors(c, bucket, origins)
+                    print("    🔧 règle CORS posée pour toutes les adresses de l'admin")
+                except Exception as e:
+                    print(f"    ⚠ CORS non modifiable avec ces clés : {type(e).__name__}: {str(e)[:120]}")
+            bad = [o for o in origins if not cors_ok(c, bucket, o).startswith("OK")]
+            cors = "OK partout" if not bad else "NON pour " + ", ".join(bad)
             real = real_usage(c, bucket)
         except Exception as e:
             keys, cors = f"ÉCHEC ({type(e).__name__}: {str(e)[:120]})", "-"
