@@ -897,6 +897,17 @@ fun SettingsSheet(onDismiss: () -> Unit) {
             ToggleRow("Épisode suivant automatique", "Télécharge le suivant quand tu as vu 80 % d'un épisode", autoNext, Repo::setAutoNext)
             ToggleRow("Wi-Fi uniquement", "Pas de téléchargement automatique sur les données mobiles", wifiOnly, Repo::setWifiOnly, enabled = autoNext)
             ToggleRow("Supprimer les épisodes vus", "Libère la place dès qu'un épisode est terminé", deleteWatched, Repo::setDeleteWatched)
+            val episodeAlerts by Repo.episodeAlerts.collectAsStateWithLifecycle()
+            val ctxN = androidx.compose.ui.platform.LocalContext.current
+            val askNotif = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+            ) {}
+            ToggleRow("Nouveaux épisodes", "Te prévient quand une série que tu regardes a un nouvel épisode", episodeAlerts, { v ->
+                Repo.setEpisodeAlerts(v)
+                if (v && android.os.Build.VERSION.SDK_INT >= 33 &&
+                    ctxN.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) askNotif.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            })
 
             Label("Stockage")
             Row(verticalAlignment = Alignment.CenterVertically) {

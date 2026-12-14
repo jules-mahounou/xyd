@@ -34,6 +34,11 @@
             </intent-filter>
         </activity>
 
+        <service
+            android:name=".notify.NewEpisodesJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <receiver
             android:name=".events.EventReminderReceiver"
             android:exported="false" />

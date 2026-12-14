@@ -73,6 +73,7 @@ object Repo {
         _autoNext.value = prefs.getBoolean("auto_next", true)
         _wifiOnly.value = prefs.getBoolean("wifi_only", true)
         _deleteWatched.value = prefs.getBoolean("delete_watched", false)
+        _episodeAlerts.value = prefs.getBoolean("episode_alerts", true)
         runCatching { if (catalogFile.exists()) _catalog.value = Parse.catalog(catalogFile.readText()) }
         runCatching {
             val o = JSONObject(prefs.getString("known_eps", "{}")!!)
@@ -318,6 +319,48 @@ object Repo {
         _newEps.value = fresh
     }
 
+    data class EpisodeAlert(val titleId: String, val series: String, val count: Int, val label: String)
+
+    /**
+     * Vérification en arrière-plan : épisodes ajoutés aux séries commencées, ni vus ni déjà notifiés.
+     * Requête légère (seulement les séries suivies). Chaque épisode n'est notifié qu'une fois.
+     */
+    suspend fun pendingEpisodeAlerts(): List<EpisodeAlert> {
+        if (_session.value == null || !_episodeAlerts.value) return emptyList()
+        val known = _knownEps.value
+        if (known.isEmpty()) return emptyList()
+        val notified = prefs.getStringSet("notified_eps", emptySet())!!.toMutableSet()
+        val prog = _progress.value
+        val ids = known.keys.joinToString(",")
+        val arr = JSONArray(Supabase.authedOk(
+            "/rest/v1/titles?select=id,name,seasons(number,episodes(id,number,name))&published=eq.true&id=in.($ids)"
+        ))
+        val out = mutableListOf<EpisodeAlert>()
+        for (i in 0 until arr.length()) {
+            val t = arr.getJSONObject(i)
+            val k = known[t.getString("id")] ?: continue
+            val fresh = mutableListOf<Triple<Int, Int, String>>()
+            val seasons = t.optJSONArray("seasons") ?: continue
+            for (j in 0 until seasons.length()) {
+                val se = seasons.getJSONObject(j)
+                val eps = se.optJSONArray("episodes") ?: continue
+                for (e in 0 until eps.length()) {
+                    val ep = eps.getJSONObject(e)
+                    val id = ep.getString("id")
+                    if (id in k || id in notified || prog.containsKey(id)) continue
+                    fresh += Triple(se.optInt("number"), ep.optInt("number"), ep.optString("name"))
+                    notified += id
+                }
+            }
+            if (fresh.isEmpty()) continue
+            val first = fresh.minWith(compareBy({ it.first }, { it.second }))
+            val label = "S${first.first} · É${first.second}" + first.third.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
+            out += EpisodeAlert(t.getString("id"), t.optString("name"), fresh.size, label)
+        }
+        prefs.edit().putStringSet("notified_eps", notified).apply()
+        return out
+    }
+
     private fun seenEpisode(mediaId: String) {
         val t = _catalog.value.firstOrNull { t -> !t.isFilm && t.seasons.any { s -> s.episodes.any { it.id == mediaId } } } ?: return
         val k = _knownEps.value[t.id]
@@ -396,6 +439,15 @@ object Repo {
 
     fun setAutoNext(v: Boolean) { _autoNext.value = v; prefs.edit().putBoolean("auto_next", v).apply() }
     fun setWifiOnly(v: Boolean) { _wifiOnly.value = v; prefs.edit().putBoolean("wifi_only", v).apply() }
+    private val _episodeAlerts = MutableStateFlow(true)
+    /** Notifications « Nouvel épisode » (vérification en arrière-plan). */
+    val episodeAlerts: StateFlow<Boolean> = _episodeAlerts
+    fun setEpisodeAlerts(v: Boolean) {
+        _episodeAlerts.value = v
+        prefs.edit().putBoolean("episode_alerts", v).apply()
+        tech.xydhub.xyd.notify.NewEpisodes.schedule(ctx)
+    }
+
     fun setDeleteWatched(v: Boolean) { _deleteWatched.value = v; prefs.edit().putBoolean("delete_watched", v).apply() }
 
     fun setOrientation(m: OrientationMode) {
